@@ -256,6 +256,11 @@ describe('Paket 3', () => {
     expect(startBar({ k: 'ok', journeys: [], via: 'location' } as never)).toEqual({ ready: true, hint: '' })
   })
 
+  it('credits OpenStreetMap with a link to its copyright page', () => {
+    expect(SOURCES_TEXT.osm).toBe('© OpenStreetMap contributors')
+    expect(SOURCES_TEXT.osmUrl).toBe('https://www.openstreetmap.org/copyright')
+  })
+
   it('keeps the new texts free of separators', () => {
     const all = JSON.stringify([GESTURES, PRIVACY_TEXT, SOURCES_TEXT, LIABILITY_TEXT, toneTestNote(null), toneTestNote('waiting'), lastRide(receipt({ lines: ['A', 'B'] })), favoriteList([]), exitList(trip(), 0)])
     expect(all).not.toContain('·')

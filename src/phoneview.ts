@@ -302,7 +302,10 @@ export const GESTURES: [string, string][] = [
 
 /** B8: follows the Privacy section of the README; change both together. */
 export const PRIVACY_TEXT = 'Your location goes to Transitous only when you open the app, search, look up departures or start a ride, rounded to about 10 m. On the walk to your first stop and near your exit it is compared on this phone and not sent.'
-export const SOURCES_TEXT = { before: 'Timetables and live times come from ', link: 'Transitous and its sources', after: '. Stop data © OpenStreetMap contributors.' }
+export const SOURCES_TEXT = {
+  before: 'Timetables and live times come from ', link: 'Transitous and its sources', middle: '. Stop data ',
+  osm: '© OpenStreetMap contributors', osmUrl: 'https://www.openstreetmap.org/copyright', after: '.',
+}
 export const LIABILITY_TEXT = 'Hints come without guarantee. Announcements on site take priority.'
 
 export const toneTestNote = (test: null | 'waiting' | string) =>

@@ -375,7 +375,7 @@ const screens: Record<Scr, () => string> = {
       ${sec(`<table class="gestures"><tbody>${GESTURES.map(([g, does]) => `<tr><th scope="row">${esc(g)}</th><td>${esc(does)}</td></tr>`).join('')}</tbody></table>`)}
       <section class="sp-list" aria-label="About"><header class="sp-list__head"><h2 class="sp-list__title">About</h2><span class="sp-list__meta">My Stop ${esc(__APP_VERSION__)}${demoMode ? ', demo at 6× speed' : ''}</span></header></section>
       ${sec(`<p class="fine">${esc(PRIVACY_TEXT)}</p>`)}
-      ${sec(`<p class="fine">${esc(SOURCES_TEXT.before)}<a href="https://transitous.org/sources/" target="_blank" rel="noopener">${esc(SOURCES_TEXT.link)}</a>${esc(SOURCES_TEXT.after)}</p>`)}
+      ${sec(`<p class="fine">${esc(SOURCES_TEXT.before)}<a href="https://transitous.org/sources/" target="_blank" rel="noopener">${esc(SOURCES_TEXT.link)}</a>${esc(SOURCES_TEXT.middle)}<a href="${esc(SOURCES_TEXT.osmUrl)}" target="_blank" rel="noopener">${esc(SOURCES_TEXT.osm)}</a>${esc(SOURCES_TEXT.after)}</p>`)}
       ${sec(`<p class="fine">${esc(LIABILITY_TEXT)}</p>`)}
     </main>`
   },

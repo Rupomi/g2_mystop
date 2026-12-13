@@ -2,7 +2,7 @@
   "package_id": "com.claudebrille.mystop",
   "edition": "202601",
   "name": "My Stop",
-  "version": "0.3.5",
+  "version": "0.3.8",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
