@@ -1,6 +1,6 @@
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { ALARM_REPEAT, ALERT_OFF, linkOf, phoneAlert, prime, toneNotice, toneSupported, type AlertKind, type AlertSettings, type LinkState, type ToneResult } from './alert'
-import { band, bufferLine } from './band'
+import { band, bufferLine, wayLine } from './band'
 import { clockRate, now, realDelay } from './clock'
 import { exitDialog, HI, LO, MENU, MID, show, type GlassView, type Gesture } from './glasses'
 import { freshFix, lastFixAge, locationDenied, locationJustFailed, MAX_AGE, requestFix, waitForFix } from './location'
@@ -392,9 +392,9 @@ function renderRide(t: number, sc: RideScreen): GlassView {
   }
   // The first alert that matters stays quiet in the view once it is no longer bright.
   const quiet = v.cancelled || !('leg' in p) ? '' : legAlerts(r, p.leg, t)[0]?.head ?? ''
-  // D2: clock and buffer on the way to a stop; they take the place of the quiet notice.
+  // D2: clock and buffer on the way to a stop; with time to spare a quiet notice keeps its place.
   const buffer = bufferOf(r, v, t)
-  const third = buffer ? bufferLine(buffer, t) : quiet && fit(quiet)
+  const third = wayLine(buffer, quiet, t)
   switch (p.k) {
     case 'access': {
       const leg = r.legs[p.leg]
@@ -425,8 +425,9 @@ function renderRide(t: number, sc: RideScreen): GlassView {
       // F-35: stairs and lifts on the way to the platform come first.
       const hint = changeHint(r.walks?.[p.leg] ?? [])
       const head = line(p.line, track(p.track, leg.trip.mode), `${minsUntil(p.time, t)} min`)
-      // Three lines at most: with the buffer below, the stairs hint stands in for "To …" only.
-      if (buffer) return view([head, p.alt || p.tight || !hint ? l2 : fit(hint), bufferLine(buffer, t)], HI, 1)
+      // Three lines at most: with the buffer below, the stairs hint takes the place of "To …" and
+      // "Tight connection" (the buffer says that), but not of where a replacement leaves from.
+      if (buffer) return view([head, hint && !p.alt ? fit(hint) : l2, bufferLine(buffer, t)], HI, 1)
       return view([hint && fit(hint), head, l2], HI, 1)
     }
     case 'missed':

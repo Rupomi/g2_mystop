@@ -1,6 +1,6 @@
 import { getTextWidth } from '@evenrealities/pretext'
 import { describe, expect, it } from 'vitest'
-import { band, bufferLine } from './band'
+import { band, bufferLine, wayLine } from './band'
 import type { AccessStatus } from './phoneview'
 import { rideState, type Ride } from './ride'
 import { LINE_PX } from './text'
@@ -167,5 +167,13 @@ describe('buffer on the glasses (D2)', () => {
     const l = bufferLine(status(12, 'ok', true), start)
     expect(l).toBe('07:49 · Buffer ~12 min')
     expect(getTextWidth(l)).toBeLessThanOrEqual(LINE_PX)
+  })
+
+  it('keeps a quiet alert while there is time to spare', () => {
+    expect(wayLine(status(6, 'ok'), 'Lift out of service', start)).toBe('Lift out of service')
+    expect(wayLine(status(6, 'ok'), '', start)).toBe('07:49 · Buffer 6 min')
+    expect(wayLine(status(1, 'tight'), 'Lift out of service', start)).toBe('07:49 · Buffer 1 min, hurry')
+    expect(wayLine(status(-1, 'late'), 'Lift out of service', start)).toBe('07:49 · 1 min too late')
+    expect(wayLine(null, 'Lift out of service', start)).toBe('Lift out of service')
   })
 })

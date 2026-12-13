@@ -918,6 +918,16 @@ export async function openDemoScreen(name: string | null, timetable = false) {
   if (name === 'fav') return void (state.favorites[0] && (await openDetail(state.favorites[0].id)))
   // `plan`: the connections to the first favorite's destination, three to choose from (D1).
   if (name === 'plan') return void (state.favorites[0] && (await openPlan(state.favorites[0].dest)))
+  // `change`: a ride with a change, the first favorite's connection, started as on the glasses.
+  if (name === 'change') {
+    const f = state.favorites[0]
+    const res = f ? await plan(f.dest, f.start) : null
+    const j = res?.k === 'ok' ? res.journeys.find(x => x.transfers > 0) : undefined
+    if (!f || !j) return
+    void startJourney(j, f.name, f.early)
+    ui.scr = 'list'
+    return
+  }
   if (name !== 'deps' && name !== 'exit' && name !== 'ride') return
   await openDeps()
   if (name === 'deps' || !Array.isArray(ui.deps) || !ui.deps.length) return

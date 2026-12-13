@@ -98,3 +98,12 @@ export function bufferLine(s: AccessStatus, now: number): string {
     : `Buffer ${mark}${s.buffer} min`
   return fit(`${hhmm(now)} · ${text}`)
 }
+
+/**
+ * The third line on the way to a stop: the buffer, except that with time to spare a quiet alert
+ * (a lift out of service, a disruption) keeps its place, so it does not vanish from the glasses.
+ */
+export function wayLine(s: AccessStatus | null, quiet: string, now: number): string {
+  if (s && (s.state !== 'ok' || !quiet)) return bufferLine(s, now)
+  return quiet && fit(quiet)
+}
