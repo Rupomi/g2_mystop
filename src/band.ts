@@ -1,4 +1,5 @@
 import { exitTime } from './model'
+import type { AccessStatus } from './phoneview'
 import { alarmSince, exitAt, missed, trackChange, type Ride, type RideView } from './ride'
 import { fit, hhmm, isBus, minsUntil, named, shortStop, track } from './text'
 
@@ -84,4 +85,25 @@ export function band(r: Ride, v: RideView, now: number, context: BandContext): B
     }
     default: throw new Error('Expected an on-board phase')
   }
+}
+
+/**
+ * D2 on the glasses: the clock and the buffer on the way to a stop, so a rider who falls behind
+ * sees it on the glasses, not only on the phone. "07:44 · Buffer 3 min", "07:46 · 1 min too late".
+ */
+export function bufferLine(s: AccessStatus, now: number): string {
+  const mark = s.approx ? '~' : ''
+  const text = s.state === 'late' ? `${mark}${-s.buffer} min too late`
+    : s.state === 'tight' ? `Buffer ${mark}${s.buffer} min, hurry`
+    : `Buffer ${mark}${s.buffer} min`
+  return fit(`${hhmm(now)} · ${text}`)
+}
+
+/**
+ * The third line on the way to a stop: the buffer, except that with time to spare a quiet alert
+ * (a lift out of service, a disruption) keeps its place, so it does not vanish from the glasses.
+ */
+export function wayLine(s: AccessStatus | null, quiet: string, now: number): string {
+  if (s && (s.state !== 'ok' || !quiet)) return bufferLine(s, now)
+  return quiet && fit(quiet)
 }

@@ -9,7 +9,7 @@ import {
 } from './app'
 import { alertMatters, exitAt, hintText, legAlerts, progressOf, receiptOf, rideState, trackChange, type Phase, type Receipt } from './ride'
 import {
-  accessStatus, canSaveDest, connectionSteps, departureList, exitList, favoriteList, GESTURES, headStatus, homeSections, homeTagline, homeVisit, journeyOptions, lastRide, LIABILITY_TEXT, liveMinute, liveText, MY_LOCATION,
+  accessStatus, canSaveDest, onWay, connectionSteps, departureList, exitList, favoriteList, GESTURES, headStatus, homeSections, homeTagline, homeVisit, journeyOptions, lastRide, LIABILITY_TEXT, liveMinute, liveText, MY_LOCATION,
   PRIVACY_TEXT, rideNoticeText, routeField, shownJourney, SOURCES_TEXT, startBar, stopsFold, titleName, titleSize, toneTestNote, tripBar, tripItems, type DepartureList, type HomeSection, type RouteField, type TripItem,
 } from './phoneview'
 import { accessPanel, esc, livePanel, progressBar } from './spurt/ride'
@@ -661,8 +661,7 @@ function rideScreen() {
     ui.open.clear()
   }
   const bar = tripBar(r, v, progress, t, isReplanning())
-  const onWay = (p.k === 'access' && (!!r.walkMin || !!r.walks?.[0]?.length)) || p.k === 'transfer'
-  const status = onWay && !v.cancelled ? accessStatus(r, p, t, walkMinutesLeft(r, p, t), isReplanning()) : null
+  const status = onWay(r, p) && !v.cancelled ? accessStatus(r, p, t, walkMinutesLeft(r, p, t), isReplanning()) : null
   const panel = rc ? '' : status ? accessPanel(status) : livePanel(liveText(r, p, progress, t, isReplanning(), v.soon))
   const glasses = state.glasses.link === 'connected' ? svgIc('glasses', 18) : ''
   const arrive = rc
@@ -919,6 +918,16 @@ export async function openDemoScreen(name: string | null, timetable = false) {
   if (name === 'fav') return void (state.favorites[0] && (await openDetail(state.favorites[0].id)))
   // `plan`: the connections to the first favorite's destination, three to choose from (D1).
   if (name === 'plan') return void (state.favorites[0] && (await openPlan(state.favorites[0].dest)))
+  // `change`: a ride with a change, the first favorite's connection, started as on the glasses.
+  if (name === 'change') {
+    const f = state.favorites[0]
+    const res = f ? await plan(f.dest, f.start) : null
+    const j = res?.k === 'ok' ? res.journeys.find(x => x.transfers > 0) : undefined
+    if (!f || !j) return
+    void startJourney(j, f.name, f.early)
+    ui.scr = 'list'
+    return
+  }
   if (name !== 'deps' && name !== 'exit' && name !== 'ride') return
   await openDeps()
   if (name === 'deps' || !Array.isArray(ui.deps) || !ui.deps.length) return

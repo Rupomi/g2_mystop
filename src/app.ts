@@ -1,6 +1,6 @@
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { ALARM_REPEAT, ALERT_OFF, linkOf, phoneAlert, prime, toneNotice, toneSupported, type AlertKind, type AlertSettings, type LinkState, type ToneResult } from './alert'
-import { band } from './band'
+import { band, bufferLine, wayLine } from './band'
 import { clockRate, now, realDelay } from './clock'
 import { exitDialog, HI, LO, MENU, MID, show, type GlassView, type Gesture } from './glasses'
 import { freshFix, lastFixAge, locationDenied, locationJustFailed, MAX_AGE, requestFix, waitForFix } from './location'
@@ -9,7 +9,7 @@ import {
   activeLeg, brightNotice, completed, countsAsInput, exitAt, expired, ITIN_MAX_ERR, legAlerts, markSeen, MAX_REPLANS, mergeTrip, missed, MISSED_GAP, noteHint, noticesOf, notePosition, pollDelay,
   POS_EVERY, positionLeg, receiptLine, receiptOf, replaceFrom, rideState, skipExit, TIGHT, type Notice, type Phase, type Receipt, type Ride, type RideView,
 } from './ride'
-import { laterFrom, walkToChange, walkToStop } from './phoneview'
+import { accessStatus, laterFrom, onWay, walkToChange, walkToStop, type AccessStatus } from './phoneview'
 import * as store from './store'
 import { columns, fit, hhmm, line, minsUntil, named, currentCity, setCity, shortStop, track, wrap } from './text'
 import { distance } from './transitous'
@@ -363,6 +363,16 @@ const detailsOff = (off: number, n: number) => Math.max(0, Math.min(off, n - 3))
 
 type RideScreen = Extract<Screen, { s: 'ride' }>
 
+/** D2 on the glasses: the same buffer as the phone panel, null where the phone shows none. */
+function bufferOf(r: Ride, v: RideView, t: number): AccessStatus | null {
+  const p = v.phase
+  return onWay(r, p) && !v.cancelled ? accessStatus(r, p, t, walkMinutesLeft(r, p, t), replanning) : null
+}
+
+/** Behind the plan the band turns bright with a frame; tight is brighter than calm. */
+const bufferBright = (s: AccessStatus | null, calm: number): [number, number] =>
+  s?.state === 'late' ? [HI, 1] : s?.state === 'tight' ? [Math.max(calm, MID), 0] : [calm, 0]
+
 function renderRide(t: number, sc: RideScreen): GlassView {
   const v = state.view
   const r = state.ride
@@ -382,13 +392,16 @@ function renderRide(t: number, sc: RideScreen): GlassView {
   }
   // The first alert that matters stays quiet in the view once it is no longer bright.
   const quiet = v.cancelled || !('leg' in p) ? '' : legAlerts(r, p.leg, t)[0]?.head ?? ''
+  // D2: clock and buffer on the way to a stop; with time to spare a quiet notice keeps its place.
+  const buffer = bufferOf(r, v, t)
+  const third = wayLine(buffer, quiet, t)
   switch (p.k) {
     case 'access': {
       const leg = r.legs[p.leg]
       if (v.cancelled) return view([line(p.line, hhmm(p.time), 'cancelled'), fit('Check the departures yourself')], HI, 1)
-      const walk = walkView(r, p, t, sc)
+      const walk = walkView(r, p, t, sc, buffer)
       if (walk) return walk
-      return view([named(`${tilde}From `, shortStop(p.stop), ` · ${hhmm(p.time)}`), line(p.line, track(p.track, leg.trip.mode)), quiet && fit(quiet)], LO)
+      return view([named(`${tilde}From `, shortStop(p.stop), ` · ${hhmm(p.time)}`), line(p.line, track(p.track, leg.trip.mode)), third], ...bufferBright(buffer, LO))
     }
     case 'ride':
     case 'early':
@@ -404,14 +417,18 @@ function renderRide(t: number, sc: RideScreen): GlassView {
     case 'transfer': {
       const leg = r.legs[p.leg]
       if (v.cancelled) return view([line(p.line, hhmm(p.time), 'cancelled'), fit('Check the departures yourself')], HI, 1)
-      if (!p.bright) return view([named('From ', shortStop(p.stop), ` · ${hhmm(p.time)}`), line(p.line, track(p.track, leg.trip.mode)), quiet && fit(quiet)], LO)
+      if (!p.bright) return view([named('From ', shortStop(p.stop), ` · ${hhmm(p.time)}`), line(p.line, track(p.track, leg.trip.mode)), third], ...bufferBright(buffer, LO))
       // F-26: a replacement for a missed connection says so, and where it leaves if that is elsewhere.
       const l2 = p.alt
         ? p.stop !== p.from ? named('Missed · next from ', shortStop(p.stop)) : named('Missed · next to ', shortStop(p.headsign))
         : p.tight ? 'Tight connection' : named('To ', shortStop(p.headsign))
       // F-35: stairs and lifts on the way to the platform come first.
       const hint = changeHint(r.walks?.[p.leg] ?? [])
-      return view([hint && fit(hint), line(p.line, track(p.track, leg.trip.mode), `${minsUntil(p.time, t)} min`), l2], HI, 1)
+      const head = line(p.line, track(p.track, leg.trip.mode), `${minsUntil(p.time, t)} min`)
+      // Three lines at most: with the buffer below, the stairs hint takes the place of "To …" and
+      // "Tight connection" (the buffer says that), but not of where a replacement leaves from.
+      if (buffer) return view([head, hint && !p.alt ? fit(hint) : l2, bufferLine(buffer, t)], HI, 1)
+      return view([hint && fit(hint), head, l2], HI, 1)
     }
     case 'missed':
       return view(['Connection missed', replanning ? 'Looking for the next one…' : 'Check on the phone'], HI, 1)
@@ -457,7 +474,7 @@ function readView(n: Notice, page: number): GlassView {
  * F-35: on the walk to the first stop, the next step and the metres to it; press lists the
  * steps. Null once the rider is at the stop (or far off the way), so the usual view comes.
  */
-function walkView(r: Ride, p: Extract<Phase, { k: 'access' }>, t: number, sc: RideScreen): GlassView | null {
+function walkView(r: Ride, p: Extract<Phase, { k: 'access' }>, t: number, sc: RideScreen, buffer: AccessStatus | null): GlassView | null {
   const ms = p.leg === 0 ? walkAhead(r, t) : null
   if (!ms) return null
   const at = walkAt(ms, walkFix())
@@ -469,7 +486,7 @@ function walkView(r: Ride, p: Extract<Phase, { k: 'access' }>, t: number, sc: Ri
     return view(rows.slice(off, off + 3), MID)
   }
   const next = ms[at.i + 1]
-  return view([next ? fit(next.say) : stop, line(metres(at.left), `${p.line} at ${hhmm(p.time)}`)], MID)
+  return view([next ? fit(next.say) : stop, line(metres(at.left), `${p.line} at ${hhmm(p.time)}`), buffer ? bufferLine(buffer, t) : undefined], ...bufferBright(buffer, MID))
 }
 
 /** The steps the details list pages through right now (F-35), or null when it lists stops. */

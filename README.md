@@ -77,7 +77,8 @@ Flags that stand in for taps on the phone page, which the simulator cannot make:
 and without a position, so the alarm says "Soon".
 `&scr=deps` opens the departures nearby, `&scr=exit` the stops of the first departure with live
 times, and `&scr=ride` starts a ride on it to the second stop. `&scr=settings` opens the settings
-and `&scr=fav` the first favorite.
+and `&scr=fav` the first favorite. `&scr=change` starts a ride with a change, the first
+favorite's connection.
 
 **Simulator:** with the dev server running, `npm run simulate` (or `npm run simulate:demo`). Its automation API is on port 9899.
 Both open the app with `&link`: under the dev server, each send to the glasses is then held back by

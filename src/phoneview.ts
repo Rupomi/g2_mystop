@@ -536,6 +536,9 @@ export function walkToChange(o: { moves: Move[] | null | undefined; plannedMin: 
 
 export type AccessState = 'ok' | 'tight' | 'late'
 
+/** D2: on the way to the first stop (with a walk to it) or to a change, where the buffer counts. */
+export const onWay = (r: Ride, p: Phase) => (p.k === 'access' && (!!r.walkMin || !!r.walks?.[0]?.length)) || p.k === 'transfer'
+
 export interface AccessStatus {
   walk: number
   departs: number
