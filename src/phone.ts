@@ -9,8 +9,8 @@ import {
 } from './app'
 import { alertMatters, exitAt, hintText, legAlerts, progressOf, receiptOf, rideState, trackChange, type Phase, type Receipt } from './ride'
 import {
-  accessStatus, connectionSteps, departureList, exitList, favoriteList, GESTURES, headStatus, homeSections, homeTagline, homeVisit, journeyOptions, lastRide, LIABILITY_TEXT, liveMinute, liveText,
-  PRIVACY_TEXT, rideNoticeText, routeField, SOURCES_TEXT, startBar, stopsFold, titleName, titleSize, toneTestNote, tripBar, tripItems, type DepartureList, type HomeSection, type RouteField, type TripItem,
+  accessStatus, canSaveDest, connectionSteps, departureList, exitList, favoriteList, GESTURES, headStatus, homeSections, homeTagline, homeVisit, journeyOptions, lastRide, LIABILITY_TEXT, liveMinute, liveText, MY_LOCATION,
+  PRIVACY_TEXT, rideNoticeText, routeField, shownJourney, SOURCES_TEXT, startBar, stopsFold, titleName, titleSize, toneTestNote, tripBar, tripItems, type DepartureList, type HomeSection, type RouteField, type TripItem,
 } from './phoneview'
 import { accessPanel, esc, livePanel, progressBar } from './spurt/ride'
 import { currentCity, hhmm, isBus, trackLong } from './text'
@@ -217,6 +217,8 @@ const ui = {
   detailPlan: null as PlanResult | 'loading' | 'error' | null,
   /** D1: the connection picked on the connections or favorite page (index into its journeys). */
   sel: undefined as number | undefined,
+  /** D1: the connection the page shows as picked; "Start ride" starts this one or none. */
+  shown: undefined as number | undefined,
   /** D1: "Later connections" is on its way. */
   later: false,
   /** D7: folds that are open: stops of a ride (in the ride and in a connection). */
@@ -397,7 +399,7 @@ const screens: Record<Scr, () => string> = {
       ${topBar({ label: 'My Stop', to: 'list', on: act('startPlan'), off: !ready, hint: bar.ready ? 'Every connection is gone, try later ones' : bar.hint })}
       ${sec(planField('qplan', ui.dest))}
       ${connectionsBody(p, 'qplan')}
-      ${bar.ready ? sec(button({ label: 'Save as favorite', icon: 'star', on: act('saveDest'), block: true, large: true })) : ''}
+      ${bar.ready && canSaveDest(ui.dest) ? sec(button({ label: 'Save as favorite', icon: 'star', on: act('saveDest'), block: true, large: true })) : ''}
     </main>`
   },
 
@@ -504,11 +506,19 @@ const detailFav = () => state.favorites.find(f => f.id === ui.detailId)
 
 // ───────── D1: connections to choose from ─────────
 
-/** The connection that "Start ride" starts: the one picked, while it can still be reached. */
+/** The connection picked, or the first that can be reached; null when none can. */
 function selectedJourney(p: PlanResult | 'loading' | 'error' | null): Journey | null {
   if (!p || typeof p !== 'object' || p.k !== 'ok') return null
-  const i = journeyOptions(p.journeys, now(), ui.sel).selected
+  const i = journeyOptions(p.journeys, now(), ui.sel, state.wheelchair).selected
   return i >= 0 ? p.journeys[i] : null
+}
+
+/** What "Start ride" starts. Gone since the page was drawn: draw it again and say so. */
+function tappedJourney(p: PlanResult | 'loading' | 'error' | null): Journey | null {
+  if (!p || typeof p !== 'object' || p.k !== 'ok') return null
+  const j = shownJourney(p.journeys, now(), ui.shown)
+  if (!j) toast('That connection is gone, check the pick')
+  return j
 }
 
 function connectionsBody(p: PlanResult | 'loading' | 'error' | null, ctx: 'qplan' | 'detail') {
@@ -518,7 +528,8 @@ function connectionsBody(p: PlanResult | 'loading' | 'error' | null, ctx: 'qplan
   if (p.k === 'nolocation') return emptyGroup(title, { icon: 'near_me', title: 'Location is off', text: ctx === 'qplan' ? 'Allow location for the Even app, or choose a start above.' : 'Allow location for the Even app, or set a fixed start below.' })
   if (p.k === 'walk') return emptyGroup(title, { icon: 'location_on', title: 'You can walk there', text: `It is ${p.min} min on foot.` })
   if (p.k === 'none') return emptyGroup(title, { icon: 'info', title: 'No connection found', text: 'Transitous found no connection with up to two changes right now.' })
-  const { rows, selected } = journeyOptions(p.journeys, now(), ui.sel)
+  const { rows, selected } = journeyOptions(p.journeys, now(), ui.sel, state.wheelchair)
+  ui.shown = selected >= 0 ? selected : undefined
   const sel = selected >= 0 ? p.journeys[selected] : null
   const t = now()
   const alerts = sel ? alertMsgs(rideLegs(sel).flatMap(l => [...(l.trip.alerts ?? []), ...l.trip.calls.slice(l.boardIdx, l.exitIdx + 1).flatMap(c => c.alerts ?? [])]
@@ -890,10 +901,11 @@ function swapRoute() {
   const fix = freshFix()
   let to: Place | null = null
   if (a) to = a
-  else if (f.from.state === 'location' && fix) to = { kind: 'address', name: 'Your location', lat: fix.lat, lon: fix.lon }
+  else if (f.from.state === 'location' && fix) to = { kind: 'address', name: MY_LOCATION, lat: fix.lat, lon: fix.lon }
   else if (f.from.state === 'fallback' && state.lastStop) to = { kind: 'stop', ...state.lastStop }
   if (!to) return
-  setAltStart(d)
+  // Swapping back to "Your location" as the start means the live position, not the old spot.
+  setAltStart(d.name === MY_LOCATION ? null : d)
   void openPlan(to)
 }
 
@@ -996,7 +1008,7 @@ function onClick(e: Event) {
     }
     case 'startPlan': {
       // D1: the connection picked, not always the first.
-      const j = selectedJourney(ui.plan)
+      const j = tappedJourney(ui.plan)
       if (!j) return
       void startJourney(j)
       ui.scr = 'list'
@@ -1005,8 +1017,9 @@ function onClick(e: Event) {
     case 'startFav': {
       // B9: the same start as on the glasses: the ride keeps the favorite's name and early warning.
       const f = detailFav()
-      const j = selectedJourney(ui.detailPlan)
-      if (!f || !j) return
+      if (!f) return
+      const j = tappedJourney(ui.detailPlan)
+      if (!j) return
       void startJourney(j, f.name, f.early)
       ui.scr = 'list'
       return

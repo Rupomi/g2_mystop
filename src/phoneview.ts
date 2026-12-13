@@ -1,6 +1,6 @@
 import type { GlassesLink, RideNotice } from './alert'
 import type { PlanResult } from './app'
-import { boardTime, exitTime, rideLegs, type Call, type Departure, type Journey, type RideLeg, type Trip } from './model'
+import { boardTime, exitTime, noWheelchair, rideLegs, type Call, type Departure, type Journey, type RideLeg, type Trip } from './model'
 import { exitAt, trackChange, type Phase, type Progress, type Receipt, type Ride, type RideView } from './ride'
 import { hhmm, isBus, minsUntil, trackLong } from './text'
 import type { Move, WalkAt } from './walk'
@@ -301,7 +301,7 @@ export const GESTURES: [string, string][] = [
 ]
 
 /** B8: follows the Privacy section of the README; change both together. */
-export const PRIVACY_TEXT = 'Your location goes to Transitous only when you open the app, search, look up departures or start a ride, rounded to about 10 m. Near your stop it is compared on this phone and not sent.'
+export const PRIVACY_TEXT = 'Your location goes to Transitous only when you open the app, search, look up departures or start a ride, rounded to about 10 m. On the walk to your first stop and near your exit it is compared on this phone and not sent.'
 export const SOURCES_TEXT = { before: 'Timetables and live times come from ', link: 'Transitous and its sources', after: '. Stop data © OpenStreetMap contributors.' }
 export const LIABILITY_TEXT = 'Hints come without guarantee. Announcements on site take priority.'
 
@@ -366,9 +366,11 @@ export function leaveText(leave: number, now: number): string {
  * D1: the connections as rows to compare, by departure. A row more than a minute past its
  * time to leave is "Too late to reach" and cannot be picked. A tag goes to a row that alone
  * leads in its way, and never to the first. `chosen` stays picked while it can be reached;
- * else the first row that can.
+ * else the first row that can. F-36: with the wheelchair setting, rows with a ride without
+ * room come last and say so.
  */
-export function journeyOptions(journeys: Journey[], now: number, chosen?: number): { rows: JourneyOption[]; selected: number } {
+export function journeyOptions(journeys: Journey[], now: number, chosen?: number, wheelchair = false): { rows: JourneyOption[]; selected: number } {
+  const full = (i: number) => wheelchair && noWheelchair(journeys[i])
   const rows = journeys.map((j, index): JourneyOption => {
     const rides = rideLegs(j)
     const first = rides[0]
@@ -386,10 +388,10 @@ export function journeyOptions(journeys: Journey[], now: number, chosen?: number
       walkFirst: lead ? walkLegMin(lead.start, lead.end) : 0,
       lines: rides.map(l => ({ line: l.trip.line, mode: l.trip.mode })),
       changes, walk, leave, reachable, now: reachable && lt === 'Leave now',
-      meta: reachable ? [lt, changeText, walk ? `${walk} min walk` : ''].filter(Boolean).join(', ') : 'Too late to reach',
+      meta: reachable ? [lt, changeText, walk ? `${walk} min walk` : '', full(index) ? 'no wheelchair space' : ''].filter(Boolean).join(', ') : 'Too late to reach',
       timetable: !!first && !first.trip.realtime,
     }
-  }).sort((a, b) => a.leave - b.leave || a.arr - b.arr)
+  }).sort((a, b) => Number(full(a.index)) - Number(full(b.index)) || a.leave - b.leave || a.arr - b.arr)
 
   const open = rows.filter(r => r.reachable)
   const leader = (by: (r: JourneyOption) => number) => {
@@ -405,6 +407,18 @@ export function journeyOptions(journeys: Journey[], now: number, chosen?: number
   const keep = rows.find(r => r.index === chosen && r.reachable)
   return { rows, selected: (keep ?? open[0])?.index ?? -1 }
 }
+
+/**
+ * The connection "Start ride" starts: the one the page shows as picked. Null once it can no
+ * longer be reached, so that a tap never starts another one than the rider saw.
+ */
+export function shownJourney(journeys: Journey[], now: number, shown: number | undefined): Journey | null {
+  if (shown === undefined) return null
+  return journeyOptions(journeys, now, shown).selected === shown ? (journeys[shown] ?? null) : null
+}
+
+/** D1: from when "Later connections" asks: a minute after the last one known, never the past. */
+export const laterFrom = (known: { start: number }[], now: number) => Math.max(now, ...known.map(j => j.start + MIN))
 
 export interface ConnectionStep {
   kind: 'walk' | 'ride' | 'exit'
@@ -483,16 +497,29 @@ const OFF_WAY_M = 150
 /** Streets are longer than the straight line to the stop. */
 const DETOUR = 1.3
 
+/** Planned from a chosen start: farther from the stop than that start plus this, the rider is elsewhere. */
+const ELSEWHERE_M = 300
+
 /**
  * D2: minutes of walking left to the first stop. Along the steps while the position is on the
- * way; else by the straight distance to the stop; without a position the planned walk less the
- * time since the ride began. A rider at the stop has 0 left, however late the bus comes.
+ * way; else by the straight distance to the stop; without a position the planned walk, counted
+ * down from the time to leave. A rider at the stop has 0 left, however late the bus comes.
+ * `startDistM`: planned from a chosen start (F-08), this far from the stop. A position much
+ * farther away says nothing about that walk, so the plan counts.
  */
-export function walkToStop(o: { moves: Move[] | null | undefined; at: WalkAt | null; distM: number | null; plannedMin: number; startedAt: number; now: number }): number {
-  if (o.distM !== null && o.distM <= AT_STOP_M) return 0
-  if (o.moves?.length && o.at && o.at.off <= OFF_WAY_M) return walkLeft({ moves: o.moves, at: o.at, plannedMin: o.plannedMin, since: o.startedAt, now: o.now })
-  if (o.distM !== null) return Math.ceil((o.distM * DETOUR) / WALK_M_PER_MIN)
-  return walkLeft({ moves: null, at: null, plannedMin: o.plannedMin, since: o.startedAt, now: o.now })
+export function walkToStop(o: {
+  moves: Move[] | null | undefined; at: WalkAt | null; distM: number | null; startDistM?: number
+  plannedMin: number; startedAt: number; boardAt: number; now: number
+}): number {
+  const elsewhere = o.startDistM !== undefined && o.distM !== null && o.distM > o.startDistM + ELSEWHERE_M
+  const distM = elsewhere ? null : o.distM
+  const at = elsewhere ? null : o.at
+  if (distM !== null && distM <= AT_STOP_M) return 0
+  if (o.moves?.length && at && at.off <= OFF_WAY_M) return walkLeft({ moves: o.moves, at, plannedMin: o.plannedMin, since: o.startedAt, now: o.now })
+  if (distM !== null) return Math.ceil((distM * DETOUR) / WALK_M_PER_MIN)
+  // A ride started early ("Later") has the whole walk ahead until it is time to leave.
+  const since = Math.min(o.now, Math.max(o.startedAt, o.boardAt - o.plannedMin * MIN))
+  return walkLeft({ moves: null, at: null, plannedMin: o.plannedMin, since, now: o.now })
 }
 
 /**
@@ -540,7 +567,7 @@ export function accessStatus(r: Ride, p: Phase, now: number, walk: number, repla
   const say = state === 'ok' ? 'You will make it.' : state === 'tight' ? "Hurry, it's tight." : 'You will not make it.'
   return {
     walk, departs, buffer, leaves: `${vehicleWord(l.trip.mode)} leaves`, approx: !l.trip.realtime, late, state, say,
-    next: state === 'late' ? (replanning ? 'Looking for the next one…' : 'Check the next departures.') : undefined,
+    next: state === 'late' ? (replanning ? 'Looking for the next one…' : 'End the ride to pick a later one.') : undefined,
   }
 }
 
@@ -593,7 +620,8 @@ export function tripBar(r: Ride, v: RideView, progress: Progress, now: number, r
     case 'transfer': {
       const l = legs[p.leg]
       nowText = p.stop !== p.from ? `Walk to ${p.stop}` : `Change at ${p.stop}`
-      next = `${l.trip.line} at ${hhmm(p.time)}${withTrack(l)}`
+      // The direction too: at a change both may leave from the same platform.
+      next = `${[l.trip.line, p.headsign].filter(Boolean).join(' → ')} at ${hhmm(p.time)}${withTrack(l)}`
       break
     }
     case 'ride':
@@ -729,6 +757,12 @@ export interface RouteField {
   swap: boolean
 }
 
+/** The name of the position of the moment, as start and, after a swap, as destination. */
+export const MY_LOCATION = 'Your location'
+
+/** A destination can be saved as a favorite unless it is only where the rider stood at the swap. */
+export const canSaveDest = (dest: { name: string } | null) => !!dest && dest.name !== MY_LOCATION
+
 /**
  * D6: the field "From / To". The location is the start unless another one was chosen; without
  * location the fixed or last start stands in, else a start is missing. Swap needs a destination,
@@ -744,7 +778,8 @@ export function routeField(o: {
 }): RouteField {
   const to = o.dest ? { title: o.dest.name, empty: false } : { title: 'Where to?', empty: true }
   if (o.chosen) return { from: { title: o.chosen.name, hint: 'For the next ride', state: 'chosen', clear: true }, to, swap: !!o.dest }
-  if (!o.denied) return { from: { title: 'Your location', hint: o.near ? `Near ${o.near}` : 'Finding your location…', state: 'location', clear: false }, to, swap: !!o.dest && o.hasFix }
+  const where = o.near ? `Near ${o.near}` : o.hasFix ? 'Current position' : 'Finding your location…'
+  if (!o.denied) return { from: { title: MY_LOCATION, hint: where, state: 'location', clear: false }, to, swap: !!o.dest && o.hasFix }
   if (o.fallback) return { from: { title: o.fallback.name, hint: o.fallback.kind === 'fixed' ? 'Your fixed start, location is off' : 'Your last start, location is off', state: 'fallback', clear: false }, to, swap: !!o.dest }
   return { from: { title: 'Choose a start', hint: 'Location is off', state: 'missing', clear: false }, to, swap: false }
 }

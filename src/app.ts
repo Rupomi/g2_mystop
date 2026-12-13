@@ -4,12 +4,12 @@ import { band } from './band'
 import { clockRate, now, realDelay } from './clock'
 import { exitDialog, HI, LO, MENU, MID, show, type GlassView, type Gesture } from './glasses'
 import { freshFix, lastFixAge, locationDenied, locationJustFailed, MAX_AGE, requestFix, waitForFix } from './location'
-import { boardTime, exitTime, leadWalkMin, rideLegs, type Departure, type Favorite, type Journey, type LatLon, type Place, type RideLeg, type Stop, type TransitSource, type Trip } from './model'
+import { boardTime, exitTime, leadWalkMin, noWheelchair, rideLegs, type Departure, type Favorite, type Journey, type LatLon, type Place, type RideLeg, type Stop, type TransitSource, type Trip } from './model'
 import {
   activeLeg, brightNotice, completed, countsAsInput, exitAt, expired, ITIN_MAX_ERR, legAlerts, markSeen, MAX_REPLANS, mergeTrip, missed, MISSED_GAP, noteHint, noticesOf, notePosition, pollDelay,
   POS_EVERY, positionLeg, receiptLine, receiptOf, replaceFrom, rideState, skipExit, TIGHT, type Notice, type Phase, type Receipt, type Ride, type RideView,
 } from './ride'
-import { walkToChange, walkToStop } from './phoneview'
+import { laterFrom, walkToChange, walkToStop } from './phoneview'
 import * as store from './store'
 import { columns, fit, hhmm, line, minsUntil, named, currentCity, setCity, shortStop, track, wrap } from './text'
 import { distance } from './transitous'
@@ -190,7 +190,10 @@ export function walkMinutesLeft(r: Ride, p: Phase, t: number): number {
     const ms = r.walks?.[0] ?? null
     const fix = walkFix()
     const board = r.legs[0].trip.calls[r.legs[0].boardIdx].stop
-    return walkToStop({ moves: ms, at: ms && fix ? walkAt(ms, fix) : null, distM: fix ? distance(fix, board) : null, plannedMin: r.walkMin ?? 0, startedAt: r.startedAt, now: t })
+    return walkToStop({
+      moves: ms, at: ms && fix ? walkAt(ms, fix) : null, distM: fix ? distance(fix, board) : null,
+      startDistM: r.startM, plannedMin: r.walkMin ?? 0, startedAt: r.startedAt, boardAt: boardTime(r.legs[0]), now: t,
+    })
   }
   if (p.k === 'transfer') {
     return walkToChange({ moves: r.walks?.[p.leg], plannedMin: r.walkMins?.[p.leg], since: exitAt(r, p.leg - 1), now: t })
@@ -738,15 +741,12 @@ export const MAX_JOURNEYS = 9
 export async function planLater(dest: Place, known: Journey[], fixedStart?: Stop): Promise<Journey[]> {
   const start = await planStart(fixedStart)
   if (!start || !known.length) return []
-  const after = Math.max(...known.map(j => j.start)) + 60_000
+  const after = laterFrom(known, now())
   const all = withRides(await state.source.planJourney(start.from, dest, after, { wheelchair: state.wheelchair }))
   const key = (j: Journey) => j.id ?? rideLegs(j).map(l => `${l.trip.tripId}@${boardTime(l)}`).join('|')
   const seen = new Set(known.map(key))
   return all.filter(j => j.start > after - 60_000 && !seen.has(key(j))).slice(0, 3)
 }
-
-/** F-36: a ride of the connection says it has no room for a wheelchair. */
-export const noWheelchair = (j: Journey) => rideLegs(j).some(l => l.trip.wheelchair === false)
 
 /** F-35: per ride leg, the walk before it step by step (null without one). */
 export function walksOf(j: Journey): (Move[] | null)[] {
@@ -796,12 +796,15 @@ async function begin(legs: RideLeg[], title: string | undefined, opts: { early?:
   errors = 0
   shownHint = null
   walkPos = null
+  const chosen = altStart()
+  const startM = chosen ? Math.round(distance(chosen, legs[0].trip.calls[legs[0].boardIdx].stop)) : undefined
   alt = null // F-08: the chosen start was for this ride
   state.ride = {
     legs, dest, startedAt: t, fetchedAt: legs.map(() => t), confirmed: [], early: opts.early, walkMin: opts.walkMin,
     walks: opts.walks?.some(Boolean) ? opts.walks : undefined,
     walkMins: opts.walkMins?.some(x => x !== null) ? opts.walkMins : undefined,
     itin: opts.itin ? { id: opts.itin, from: 0 } : undefined,
+    startM,
     wheelchair: state.wheelchair || undefined,
   }
   state.screen = { s: 'ride', details: false, off: 0 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Journey, RideLeg, Trip } from './model'
 import {
-  accessStatus, AT_STOP_M, connectionSteps, journeyOptions, leaveText, routeField, stopsDigest, stopsFold, titleName, titleSize, tripBar, tripItems, walkLeft, walkToChange, walkToStop,
+  accessStatus, AT_STOP_M, canSaveDest, connectionSteps, journeyOptions, laterFrom, leaveText, MY_LOCATION, PRIVACY_TEXT, routeField, shownJourney, stopsDigest, stopsFold, titleName, titleSize, tripBar, tripItems, walkLeft, walkToChange, walkToStop,
 } from './phoneview'
 import { progressOf, rideState, type Ride } from './ride'
 
@@ -79,6 +79,34 @@ describe('D1 journeyOptions', () => {
     expect(journeyOptions(js, at(7, 40), 7).selected).toBe(0)
   })
 
+  it('with the wheelchair setting lists a ride without room last and does not preselect it (F-36)', () => {
+    const full = journey(at(7, 45))
+    ;(full.legs[1] as RideLeg).trip.wheelchair = false
+    const js = [full, journey(at(7, 50))]
+    const { rows, selected } = journeyOptions(js, at(7, 40), undefined, true)
+    expect(rows.map(r => r.index)).toEqual([1, 0])
+    expect(selected).toBe(1)
+    expect(rows[1].meta).toContain('no wheelchair space')
+    // The rider's own pick stays.
+    expect(journeyOptions(js, at(7, 40), 0, true).selected).toBe(0)
+    // Without the setting the departure order stands.
+    expect(journeyOptions(js, at(7, 40)).selected).toBe(0)
+  })
+
+  it('starts the connection that is shown as picked, or none once it is gone', () => {
+    const js = [journey(at(7, 45)), journey(at(7, 50))]
+    expect(shownJourney(js, at(7, 40), 0)).toBe(js[0])
+    // Leave time 07:43, more than a minute ago: not quietly the next one.
+    expect(shownJourney(js, at(7, 45), 0)).toBeNull()
+    expect(shownJourney(js, at(7, 40), undefined)).toBeNull()
+  })
+
+  it('asks for later connections from the last departure, never from the past', () => {
+    const js = [journey(at(7, 45)), journey(at(7, 50))]
+    expect(laterFrom(js, at(7, 40))).toBe(js[1].start + MIN)
+    expect(laterFrom(js, at(8, 10))).toBe(at(8, 10))
+  })
+
   it('tags a connection only when it alone leads, and never the first', () => {
     // The second is faster through a short change: "Fastest".
     const tagged = journeyOptions([journey(at(7, 45)), journey(at(7, 50), { change: 2 }), journey(at(7, 55))], at(7, 40)).rows
@@ -128,7 +156,7 @@ describe('D2 accessStatus', () => {
     expect(status(at(7, 41), 2)).toMatchObject({ walk: 2, departs: 4, buffer: 2, state: 'ok', say: 'You will make it.', leaves: 'Bus leaves', next: undefined })
     expect(status(at(7, 42), 2)).toMatchObject({ buffer: 1, state: 'tight', say: "Hurry, it's tight." })
     expect(status(at(7, 43), 2)).toMatchObject({ buffer: 0, state: 'tight' })
-    expect(status(at(7, 44), 2)).toMatchObject({ buffer: -1, state: 'late', say: 'You will not make it.', next: 'Check the next departures.' })
+    expect(status(at(7, 44), 2)).toMatchObject({ buffer: -1, state: 'late', say: 'You will not make it.', next: 'End the ride to pick a later one.' })
   })
 
   it('counts the delay into the buffer and says it', () => {
@@ -161,7 +189,7 @@ describe('D2 accessStatus', () => {
 
 describe('D2 walk left to the first stop and to a change', () => {
   const moves = [{ say: 'a', m: 100, pts: [] }, { say: 'b', m: 50, pts: [] }] as never
-  const base = { moves: null, at: null, distM: null, plannedMin: 5, startedAt: at(7, 40), now: at(7, 40) }
+  const base = { moves: null, at: null, distM: null, plannedMin: 5, startedAt: at(7, 40), boardAt: at(7, 45), now: at(7, 40) }
 
   it('goes along the steps while the position is on the way', () => {
     expect(walkToStop({ ...base, moves, at: { i: 0, left: 40, off: 20 }, distM: 500 })).toBe(2) // 90 m along the way
@@ -181,6 +209,23 @@ describe('D2 walk left to the first stop and to a change', () => {
     expect(walkToStop(base)).toBe(5)
     expect(walkToStop({ ...base, now: at(7, 43) })).toBe(2)
     expect(walkToStop({ ...base, now: at(7, 50) })).toBe(0)
+  })
+
+  it('without a position does not count down before it is time to leave', () => {
+    // Started 30 min ahead ("Later"): the whole walk is still to do until 07:40.
+    const early = { ...base, startedAt: at(7, 15) }
+    expect(walkToStop({ ...early, now: at(7, 30) })).toBe(5)
+    expect(walkToStop({ ...early, now: at(7, 42) })).toBe(3)
+  })
+
+  it('takes the planned walk while the rider is nowhere near a chosen start (F-08)', () => {
+    const chosen = { ...base, startDistM: 300 }
+    expect(walkToStop({ ...chosen, distM: 10_000 })).toBe(5)
+    expect(walkToStop({ ...chosen, moves, at: { i: 0, left: 40, off: 9000 }, distM: 10_000 })).toBe(5)
+    // At the chosen start, or between it and the stop, the position counts.
+    expect(walkToStop({ ...chosen, distM: 310 })).toBe(6)
+    // Planned from the location, a long way is a long way.
+    expect(walkToStop({ ...base, distM: 10_000 })).toBe(181)
   })
 
   it('takes the planned minutes of a change, else its steps, else nothing', () => {
@@ -221,7 +266,7 @@ describe('D3 tripBar', () => {
     expect(bar(at(7, 42))).toMatchObject({ at: 0, now: 'Walk to Am Küchengarten', next: 'Bus 170 at 07:45, Bay 1', left: 25 })
     expect(bar(at(7, 47))).toMatchObject({ now: 'Bus 170 to Steintor', next: 'Change to Line 6, 07:55, Platform 1' })
     expect(bar(at(7, 47)).parts.map(p => p.done)).toEqual([1, 0.5, 0, 0])
-    expect(bar(at(7, 52))).toMatchObject({ now: 'Change at Steintor', next: 'Line 6 at 07:55, Platform 1' })
+    expect(bar(at(7, 52))).toMatchObject({ now: 'Change at Steintor', next: 'Line 6 → Messe/Ost at 07:55, Platform 1' })
     expect(bar(at(8, 0))).toMatchObject({ now: 'Line 6 to Messe/Ost', next: 'Get off at Messe/Ost, 08:07', left: 7 })
     expect(bar(at(8, 0)).at).toBeCloseTo(17 / 24)
   })
@@ -283,6 +328,25 @@ describe('D6 routeField', () => {
 
   it('names a chosen start, which can be dropped', () => {
     expect(routeField({ ...base, chosen: { name: 'Steintor' }, dest: { name: 'Messe' } })).toMatchObject({ from: { title: 'Steintor', state: 'chosen', clear: true }, swap: true })
+  })
+})
+
+describe('location texts', () => {
+  const base = { chosen: null, denied: false, near: undefined, hasFix: true, fallback: null, dest: null }
+
+  it('does not say it is still looking once there is a position', () => {
+    expect(routeField(base).from.hint).toBe('Current position')
+    expect(routeField({ ...base, hasFix: false }).from.hint).toBe('Finding your location…')
+  })
+
+  it('does not offer the position of the moment as a favorite', () => {
+    expect(canSaveDest({ name: MY_LOCATION })).toBe(false)
+    expect(canSaveDest({ name: 'Messe' })).toBe(true)
+    expect(canSaveDest(null)).toBe(false)
+  })
+
+  it('names the walk to the first stop in the privacy text', () => {
+    expect(PRIVACY_TEXT).toContain('walk to your first stop')
   })
 })
 
