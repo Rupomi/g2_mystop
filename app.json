@@ -8,7 +8,7 @@
   "permissions": [
     {
       "name": "location",
-      "desc": "Finds stops and departures near you and plans the ride from where you are. Sent rounded to about 10 m, only when you open or return to the app, start a ride or search. Near your stop it is checked on the device to time the alert; those positions are not sent or stored."
+      "desc": "Finds stops and departures near you and plans the ride from where you are. Sent rounded to about 10 m, only when you open or return to the app, start a ride or search. On the walk to the first stop and near your exit it is checked on the device; those positions are not sent or stored."
     },
     {
       "name": "network",

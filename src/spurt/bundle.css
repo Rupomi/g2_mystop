@@ -126,13 +126,13 @@ html, #root { background: var(--surface); color: var(--ink); }
 
 /* Listengruppe mit Tageskopf in Anton */
 .sp-list, .sp-log { width: 100%; }
-.sp-list__head { position: sticky; top: 0; z-index: var(--z-raised, 10); display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); margin: 0 var(--app-gutter); padding: var(--space-6) 0 var(--space-2); background: var(--surface); border-bottom: var(--stroke-control) solid var(--ink); }
+.sp-list__head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); margin: 0 var(--app-gutter); padding: 32px 0 var(--space-2); background: var(--surface); }
 .sp-list__title { margin: 0; font-family: var(--font-display); font-size: 28px; font-weight: 400; line-height: 1; color: var(--ink); }
 .sp-list__meta { padding-bottom: 2px; font-size: 13px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sp-list__rows { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--app-gutter); }
+.sp-list__rows { display: flex; flex-direction: column; gap: 0; margin: var(--space-3) var(--app-gutter) 0; padding: 0; border-radius: 6px; background: var(--surface-raised); overflow: hidden; }
 
 /* Listenzeile: Zeitspalte, Inhalt, Zustand. Eine Linie, an der Titelkante ausgerichtet */
-.sp-row { position: relative; display: grid; grid-template-columns: var(--row-col-time) minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); width: 100%; min-height: var(--row-min); padding: 14px var(--space-4); border: 0; border-radius: var(--radius-md); background: var(--surface-raised); color: var(--ink); text-align: left; text-decoration: none; font: inherit; }
+.sp-row { position: relative; display: grid; grid-template-columns: var(--row-col-time) minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); width: 100%; min-height: var(--row-min); padding: 14px var(--space-4); border: 0; border-radius: 0; background: transparent; color: var(--ink); text-align: left; text-decoration: none; font: inherit; }
 .sp-row__time { display: flex; flex-direction: column; gap: 4px; align-self: start; padding-top: 0; }
 .sp-row__time time { font-family: var(--font-display); font-size: 24px; font-weight: 400; line-height: 1; color: var(--ink); }
 .sp-row__dur { font-size: 13px; font-weight: 500; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
@@ -160,7 +160,7 @@ html, #root { background: var(--surface); color: var(--ink); }
 .sp-row--link:focus-visible { outline: none; box-shadow: inset 0 0 0 var(--stroke-control) var(--focus); }
 /* Einstellungen: Kachel statt Zeit, Pfeil */
 .sp-row--settings { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-.sp-row__tile { display: inline-flex; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: var(--surface-sunken); color: var(--ink); }
+.sp-row__tile { display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center; border-radius: 0; background: none; color: var(--ink-muted); }
 .sp-row__chev { color: var(--ink-muted); }
 /* Laden und leer */
 .sp-row--skel { pointer-events: none; }
@@ -172,7 +172,7 @@ html, #root { background: var(--surface); color: var(--ink); }
 .sp-empty__text { font-size: 15px; line-height: 1.5; max-width: 40ch; margin-bottom: var(--space-2); }
 
 /* Einsatzprotokoll: Zeit, Schiene, Eintrag, Wert. Alles auf festen Spalten */
-.sp-log__list { list-style: none; margin: var(--space-2) var(--app-gutter) 0; padding: var(--space-2) 0; border-radius: var(--radius-md); background: var(--surface-raised); }
+.sp-log__list { list-style: none; margin: var(--space-2) var(--app-gutter) 0; padding: var(--space-2) 0; border-radius: 0; background: none; }
 .sp-log__item { position: relative; display: grid; grid-template-columns: calc(var(--row-col-time) - 16px) 24px minmax(0, 1fr) auto; column-gap: var(--space-3); padding: var(--space-3) var(--app-gutter); }
 .sp-log__time { font-family: var(--font-display); font-size: 20px; line-height: 1.05; color: var(--ink-muted); }
 .sp-log__rail { position: relative; display: flex; justify-content: center; padding-top: 6px; }
@@ -390,7 +390,7 @@ dialog.sp-dialog { overscroll-behavior: contain; }
 .sp-apphead__title { margin: 0; font-family: var(--font-display); font-size: 56px; font-weight: 400; line-height: .95; color: var(--ink); text-wrap: balance; }
 .sp-apphead__aside { font-family: var(--font-display); font-size: 40px; line-height: .95; color: var(--ink); white-space: nowrap; }
 .sp-apphead__meta { margin: var(--space-2) 0 0; font-size: 15px; font-weight: 500; color: var(--ink-muted); }
-.sp-action { position: sticky; bottom: 0; z-index: var(--z-nav, 100); display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--app-gutter) calc(var(--space-3) + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: var(--stroke-control) solid var(--ink); }
+.sp-action { position: sticky; bottom: 0; z-index: var(--z-nav, 100); display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--app-gutter) calc(var(--space-3) + env(safe-area-inset-bottom, 0px)); background: var(--surface); }
 .sp-action--inline { position: relative; }
 .sp-action__btn { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); width: 100%; min-height: var(--action-bar, 64px); padding: 0 var(--space-5); border: 0; border-radius: 0; background: var(--signal); color: var(--on-signal); font-family: var(--font-display); font-size: 24px; line-height: 1; text-align: left; text-decoration: none; cursor: pointer; transition: background-color var(--m-out) var(--ease), transform var(--m-out) var(--ease); }
 .sp-action__btn:active { transform: scale(.99); transition-duration: var(--m-press); }
@@ -449,8 +449,8 @@ dialog.sp-dialog { overscroll-behavior: contain; }
 /* ===== App: dunkler Kopf mit Tafel =====
    Auf Heute und im Auftrag: Anthrazit, Titel in Anton, darunter bis zu drei Zahlen über der 2px-Linie. */
 .sp-apphead--dark { padding: var(--space-4) var(--app-gutter) var(--space-5); background: var(--surface); color: var(--ink); }
-.sp-apphead--dark .sp-apphead__title, .sp-log__main { overflow-wrap: anywhere; }
-.sp-ride { margin-top: var(--space-5); padding-top: var(--space-4); border-top: var(--stroke-hairline) solid var(--line-strong); }
+.sp-apphead--dark .sp-apphead__title, .sp-log__main { overflow-wrap: break-word; }
+.sp-ride { margin-top: var(--space-5); }
 .sp-ride__top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
 .sp-ride__text { min-width: 0; overflow-wrap: anywhere; }
 .sp-ride__title { display: block; font-size: 20px; font-weight: 600; line-height: 1.2; }
@@ -463,12 +463,12 @@ dialog.sp-dialog { overscroll-behavior: contain; }
 .sp-ride__link { margin: var(--space-3) 0 0; font-size: 13px; font-weight: 500; line-height: 18px; color: var(--ink-muted); }
 /* ===== App: Paket 3 =====
    Namen brechen um (B4), Ausstieg als Linie (B5), Orange nur für den Fahrtstart (B6), Seite Settings (B7). */
-.sp-apphead__title, .sp-row__title, .sp-log__title { overflow-wrap: anywhere; }
+.sp-apphead__title, .sp-row__title, .sp-log__title { overflow-wrap: break-word; hyphens: manual; }
 .sp-apphead--small .sp-apphead__title { font-size: 40px; line-height: 1; }
 .sp-apphead__badge { display: flex; margin-bottom: var(--space-2); }
 .sp-list__meta .sp-icon { margin-right: 4px; vertical-align: -3px; }
 .sp-list__rows > .fine { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink-muted); }
-.sp-row--add { background: transparent; box-shadow: inset 0 0 0 var(--stroke-hairline) var(--line-strong); }
+.sp-row--add { background: transparent; color: var(--ink-muted); }
 .sp-row--add .sp-row__tile { background: transparent; }
 .sp-action__btn--ink { background: var(--ink); color: var(--ink-inverse); }
 .sp-pick__li { list-style: none; }
@@ -489,14 +489,14 @@ dialog.sp-dialog { overscroll-behavior: contain; }
 /* ===== App: Abfahrten nach Haltestelle =====
    Kopf je Haltestelle in Anton, Zeile mit Linienmarke, Ziel und den Minuten in Anton; "~" heißt nur Fahrplan. */
 .sp-deps { margin: var(--space-5) var(--app-gutter) 0; }
-.sp-deps__group { border-top: var(--stroke-control) solid var(--ink); }
+.sp-deps__group { border-top: 0; }
 .sp-deps__group + .sp-deps__group { margin-top: var(--space-4); }
 .sp-deps__stop { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); padding: 14px 0 10px; }
 .sp-deps__stop h2 { margin: 0; min-width: 0; font: 400 22px/1.1 var(--font-display); overflow-wrap: anywhere; }
 .sp-deps__walk { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 14px; font-weight: 500; color: var(--ink-muted); white-space: nowrap; }
 .sp-deps__walk svg { align-self: center; }
-.sp-deps__rows { display: flex; flex-direction: column; gap: var(--space-2); }
-.sp-dep { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); width: 100%; min-height: var(--row-min); padding: var(--space-3) var(--space-4); border: 0; border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; text-align: left; }
+.sp-deps__rows { display: flex; flex-direction: column; gap: 0; border-radius: 6px; background: var(--surface-raised); overflow: hidden; }
+.sp-dep { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); width: 100%; min-height: var(--row-min); padding: var(--space-3) var(--space-4); border: 0; border-radius: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; }
 .sp-dep__line { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 7px; border-radius: var(--radius-xs); background: var(--ink); color: var(--surface); font-size: 15px; font-weight: 700; white-space: nowrap; }
 .sp-dep__main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .sp-dep__to { font-size: 17px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
@@ -702,12 +702,12 @@ button.sp-chip[aria-pressed="true"] { cursor: pointer; }
 .sp-pages__gap { display: inline-flex; min-width: 24px; justify-content: center; color: var(--ink-muted); }
 
 /* Meldung im Inhalt: das Zeichen trägt den Zustand wie ein Schild */
-.sp-msg { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--space-3); padding: var(--space-4); border: var(--stroke-control) solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); }
-.sp-msg__sign { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; background: var(--neutral-soft); color: var(--ink); }
-.sp-msg--warning { border-color: var(--warning); }
-.sp-msg--warning .sp-msg__sign { background: var(--warning-fill); color: var(--on-warning-fill); }
-.sp-msg--danger { border-color: var(--danger); }
-.sp-msg--danger .sp-msg__sign { background: var(--danger-fill); color: var(--on-danger-fill); }
+.sp-msg { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--space-3); padding: var(--space-4); border: 0; border-radius: 6px; background: var(--neutral-soft); color: var(--ink); }
+.sp-msg__sign { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 24px; background: none; color: var(--ink-muted); }
+.sp-msg--warning { background: var(--warning-soft); }
+.sp-msg--warning .sp-msg__sign { background: none; color: var(--warning); }
+.sp-msg--danger { background: var(--danger-soft); }
+.sp-msg--danger .sp-msg__sign { background: none; color: var(--danger); }
 .sp-msg--success .sp-msg__sign { background: none; color: var(--success); }
 .sp-msg__title { margin: 2px 0 0; font-size: 16px; font-weight: 500; line-height: 1.35; }
 .sp-msg__text { margin: 4px 0 0; font-size: 15px; line-height: 1.45; color: var(--ink-muted); }

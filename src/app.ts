@@ -9,6 +9,7 @@ import {
   activeLeg, brightNotice, completed, countsAsInput, exitAt, expired, ITIN_MAX_ERR, legAlerts, markSeen, MAX_REPLANS, mergeTrip, missed, MISSED_GAP, noteHint, noticesOf, notePosition, pollDelay,
   POS_EVERY, positionLeg, receiptLine, receiptOf, replaceFrom, rideState, skipExit, TIGHT, type Notice, type Phase, type Receipt, type Ride, type RideView,
 } from './ride'
+import { walkToChange, walkToStop } from './phoneview'
 import * as store from './store'
 import { columns, fit, hhmm, line, minsUntil, named, currentCity, setCity, shortStop, track, wrap } from './text'
 import { distance } from './transitous'
@@ -161,8 +162,11 @@ const WALK_FIX_MAX = 30_000
 /** The walk to the first stop, while it is still ahead (moves to show). */
 const walkAhead = (r: Ride, t: number): Move[] | null => (r.walks?.[0]?.length && t < boardTime(r.legs[0]) ? r.walks[0] : null)
 
+/** D2: on the way to the first stop, with or without steps: the phone weighs walk against departure. */
+const toFirstStop = (r: Ride, t: number) => t < boardTime(r.legs[0]) && (!!r.walkMin || !!r.walks?.[0]?.length)
+
 function checkPosition(r: Ride, t: number) {
-  const walking = !!walkAhead(r, t)
+  const walking = toFirstStop(r, t)
   if (t - posAskedAt < POS_EVERY || (positionLeg(r, t) < 0 && !walking) || locationJustFailed()) return
   posAskedAt = t
   void requestFix(state.bridge, true).then(fix => {
@@ -175,6 +179,24 @@ function checkPosition(r: Ride, t: number) {
 }
 
 const walkFix = (): LatLon | null => (walkPos && Date.now() - walkPos.t <= WALK_FIX_MAX ? walkPos : null)
+
+/**
+ * D2: minutes of walking left in the phase on the way to a stop (0 elsewhere). On the walk to
+ * the first stop from the position checked every 10 s (F-35), which stays on the phone; to a
+ * change from the plan, as no position is asked for there.
+ */
+export function walkMinutesLeft(r: Ride, p: Phase, t: number): number {
+  if (p.k === 'access' && p.leg === 0) {
+    const ms = r.walks?.[0] ?? null
+    const fix = walkFix()
+    const board = r.legs[0].trip.calls[r.legs[0].boardIdx].stop
+    return walkToStop({ moves: ms, at: ms && fix ? walkAt(ms, fix) : null, distM: fix ? distance(fix, board) : null, plannedMin: r.walkMin ?? 0, startedAt: r.startedAt, now: t })
+  }
+  if (p.k === 'transfer') {
+    return walkToChange({ moves: r.walks?.[p.leg], plannedMin: r.walkMins?.[p.leg], since: exitAt(r, p.leg - 1), now: t })
+  }
+  return 0
+}
 
 // F-28: second alert channel on the phone, for a rider who is not looking (see alert.ts).
 let buzzedAt = 0
@@ -669,17 +691,27 @@ export interface Planned {
 
 export type PlanResult = ({ k: 'ok' } & Planned) | { k: 'walk'; min: number; via: Via } | { k: 'none'; via: Via } | { k: 'nolocation' }
 
-/** Plans from the start chosen on the phone (F-08), else a fresh location, else the fixed start stop, else the last used stop. */
-export async function plan(dest: Place, fixedStart?: Stop): Promise<PlanResult> {
+/** The start to plan from: the one chosen on the phone (F-08), else a fresh location, else the fixed start stop, else the last used stop. */
+async function planStart(fixedStart?: Stop): Promise<{ from: LatLon | Stop; via: Via; chosen: Place | null } | null> {
   const chosen = altStart()
   const fix = chosen ? null : await waitForFix(state.bridge, 5000)
   const from: LatLon | Stop | null = chosen ?? fix ?? fixedStart ?? state.lastStop
-  if (!from) return { k: 'nolocation' }
-  const via: Via = chosen ? 'chosen' : fix ? 'location' : fixedStart ? 'fixed' : 'last'
+  if (!from) return null
+  return { from, via: chosen ? 'chosen' : fix ? 'location' : fixedStart ? 'fixed' : 'last', chosen }
+}
+
+/** Connections with a ride and at most two changes; F-36: with the wheelchair setting, those with a ride without room for one go last. */
+function withRides(all: Journey[]): Journey[] {
+  const out = all.filter(j => rideLegs(j).length > 0 && j.transfers <= 2)
+  return state.wheelchair ? [...out.filter(j => !noWheelchair(j)), ...out.filter(noWheelchair)] : out
+}
+
+export async function plan(dest: Place, fixedStart?: Stop): Promise<PlanResult> {
+  const start = await planStart(fixedStart)
+  if (!start) return { k: 'nolocation' }
+  const { from, via, chosen } = start
   const all = await state.source.planJourney(from, dest, now(), { wheelchair: state.wheelchair })
-  let withRide = all.filter(j => rideLegs(j).length > 0 && j.transfers <= 2)
-  // F-36: with the wheelchair setting, connections with a ride without room for one go last.
-  if (state.wheelchair) withRide = [...withRide.filter(j => !noWheelchair(j)), ...withRide.filter(noWheelchair)]
+  const withRide = withRides(all)
   // F-07: "you can walk there" when there is no connection, or the destination is within
   // walking distance (F-15: about 10 min) and no connection gets there sooner.
   const onFoot = all.find(j => rideLegs(j).length === 0)
@@ -695,6 +727,24 @@ export async function plan(dest: Place, fixedStart?: Stop): Promise<PlanResult> 
   return { k: 'none', via }
 }
 
+/** How many connections the phone lists at most (D1: three, then "Later" twice). */
+export const MAX_JOURNEYS = 9
+
+/**
+ * D1 "Later connections": one more request, from a minute after the departure of the last
+ * connection known, from the same kind of start. Only connections not listed yet come back.
+ * Nothing is fetched ahead in the background: one request per tap.
+ */
+export async function planLater(dest: Place, known: Journey[], fixedStart?: Stop): Promise<Journey[]> {
+  const start = await planStart(fixedStart)
+  if (!start || !known.length) return []
+  const after = Math.max(...known.map(j => j.start)) + 60_000
+  const all = withRides(await state.source.planJourney(start.from, dest, after, { wheelchair: state.wheelchair }))
+  const key = (j: Journey) => j.id ?? rideLegs(j).map(l => `${l.trip.tripId}@${boardTime(l)}`).join('|')
+  const seen = new Set(known.map(key))
+  return all.filter(j => j.start > after - 60_000 && !seen.has(key(j))).slice(0, 3)
+}
+
 /** F-36: a ride of the connection says it has no room for a wheelchair. */
 export const noWheelchair = (j: Journey) => rideLegs(j).some(l => l.trip.wheelchair === false)
 
@@ -706,6 +756,17 @@ export function walksOf(j: Journey): (Move[] | null)[] {
     return ms.length ? ms : null
   })
 }
+
+/** D2: per ride leg, the planned minutes of the walk before it (null without one). */
+export function walkMinsOf(j: Journey): (number | null)[] {
+  return rideLegs(j).map(l => {
+    const w = j.legs[j.legs.indexOf(l) - 1]
+    return w?.kind === 'walk' ? Math.max(1, Math.round((w.end - w.start) / 60_000)) : null
+  })
+}
+
+/** The first `k` entries of a per-leg list, as long as `k` even where the list is shorter or missing. */
+const firstLegs = <T>(xs: T[] | undefined, k: number): (T | null)[] => Array.from({ length: k }, (_, i) => xs?.[i] ?? null)
 
 async function favoriteRide(fav: Favorite) {
   const b = busy('Finding connection…', named('to ', shortStop(fav.dest.name)))
@@ -728,7 +789,7 @@ async function favoriteRide(fav: Favorite) {
 
 // ───────── running a ride ─────────
 
-async function begin(legs: RideLeg[], title: string | undefined, opts: { early?: boolean; walkMin?: number; walks?: (Move[] | null)[]; itin?: string } = {}) {
+async function begin(legs: RideLeg[], title: string | undefined, opts: { early?: boolean; walkMin?: number; walks?: (Move[] | null)[]; walkMins?: (number | null)[]; itin?: string } = {}) {
   const t = now()
   const last = legs[legs.length - 1]
   const dest = title ?? last.trip.calls[last.exitIdx].stop.name
@@ -739,6 +800,7 @@ async function begin(legs: RideLeg[], title: string | undefined, opts: { early?:
   state.ride = {
     legs, dest, startedAt: t, fetchedAt: legs.map(() => t), confirmed: [], early: opts.early, walkMin: opts.walkMin,
     walks: opts.walks?.some(Boolean) ? opts.walks : undefined,
+    walkMins: opts.walkMins?.some(x => x !== null) ? opts.walkMins : undefined,
     itin: opts.itin ? { id: opts.itin, from: 0 } : undefined,
     wheelchair: state.wheelchair || undefined,
   }
@@ -751,7 +813,7 @@ async function begin(legs: RideLeg[], title: string | undefined, opts: { early?:
 }
 
 export function startJourney(j: Journey, title?: string, early?: boolean) {
-  return begin(rideLegs(j), title, { early, walkMin: leadWalkMin(j), walks: walksOf(j), itin: j.id })
+  return begin(rideLegs(j), title, { early, walkMin: leadWalkMin(j), walks: walksOf(j), walkMins: walkMinsOf(j), itin: j.id })
 }
 
 export function startTripRide(trip: Trip, board: number, exit: number, walkM?: number) {
@@ -918,8 +980,11 @@ async function replan(r: Ride, k: number) {
       // The new connection brings its own id and walks; the legs before it keep theirs.
       nr.itin = j.id ? { id: j.id, from: k } : undefined
       nr.itinErr = 0
-      const w = [...(r.walks ?? []).slice(0, k), ...walksOf(j)]
+      // Padded to k, so the new walks stay at the index of their leg even when the ride had none.
+      const w = [...firstLegs(r.walks, k), ...walksOf(j)]
       nr.walks = w.some(Boolean) ? w : undefined
+      const wm = [...firstLegs(r.walkMins, k), ...walkMinsOf(j)]
+      nr.walkMins = wm.some(x => x !== null) ? wm : undefined
       state.ride = nr
       console.info('My Stop: missed connection replaced (F-26)')
       await store.saveRide(state.ride)

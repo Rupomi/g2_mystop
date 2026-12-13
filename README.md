@@ -114,7 +114,9 @@ The location leaves the device only as the start of a query to `api.transitous.o
 screen; at most once in 2 minutes unless you moved 100 m), when you start a ride, search for a
 destination or stop, or look up departures nearby — never continuously. Over the last two stops of a
 ride the app asks for the location every 10 s and compares it with your exit stop on the device; these
-positions are not sent, and only the distance to the stop is kept, with the active ride. Favorites, the active ride and
+positions are not sent, and only the distance to the stop is kept, with the active ride. On the walk to
+the first stop it asks every 10 s as well, to show the walk left and whether you will make it; these
+positions stay on the phone, in memory only. Favorites, the active ride and
 the receipt of the last ride (destination, lines, times, hints shown, number of inputs) are stored on the
 device only.
 

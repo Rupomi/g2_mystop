@@ -1,65 +1,43 @@
-import type { LiveText, RouteLabel, RouteLine } from '../phoneview'
+import type { AccessStatus, LiveText, TripBar } from '../phoneview'
 
 export const esc = (s: string | number) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 
-/** Share of the line that the dotted walk to the first stop takes. */
-const WALK = 0.16
-
-const name = (l: RouteLabel, more = '', style = '') =>
-  `<span class="sp-route__name${l.strong ? ' is-strong' : ''}${more}"${style ? ` style="${style}"` : ''}>${esc(l.text)}</span>`
-
 /**
- * The names under the line. The first starts under the first mark and the exit ends under its
- * dot. The name of the position starts at its ring up to the middle of the line and ends there
- * beyond it, so it always grows into the longer side.
+ * D3: the whole trip as one bar in the dark head of the ride: walks dashed, rides full, a
+ * gap of 4 px at each change, the travelled part bright, a ring at "now" and the orange dot
+ * (the end of the logo's route) at the end. Under it "Now" and "Next".
  */
-function routeNames(line: RouteLine, share: (stop: number) => number) {
-  const exit = line.stops.length - 1
-  const you = line.labels.find(l => l.at === 'you')
-  const board = line.labels.find(l => l.at === 0)
-  const here = line.labels.find(l => typeof l.at === 'number' && l.at > 0 && l.at < exit)
-  const last = line.labels.find(l => l.at === exit && exit > 0)
-  const out: string[] = []
-  if (you) out.push(name(you, ' is-you', `--at:${WALK}`))
-  if (here) {
-    const at = share(here.at as number)
-    const end = at > 0.5
-    out.push(`<span class="sp-route__lead${end ? ' is-end' : ''}" style="--at:${at.toFixed(4)}">${board ? name(board) : ''}${end ? name(here, ' is-here') : ''}</span>`)
-    if (!end) out.push(name(here, ' is-here'))
-  } else if (board) out.push(name(board))
-  if (last) out.push(name(last, ' is-exit'))
-  return `<div class="sp-route__names">${out.join('')}</div>`
+export function progressBar(bar: TripBar) {
+  const active = Math.max(0, bar.parts.findIndex(p => p.done < 1))
+  const parts = bar.parts.map((p, i) => {
+    const ring = i === active && bar.at < 1 ? `<b class="tbar__now" style="left:${(p.done * 100).toFixed(1)}%"></b>` : ''
+    return `<span class="tbar__part tbar__part--${p.kind}" style="flex:${p.share.toFixed(4)} 1 0"><i style="width:${(p.done * 100).toFixed(1)}%"></i>${ring}</span>`
+  })
+  return `<div class="tbar">
+    <div class="tbar__track" aria-hidden="true">${parts.join('')}<span class="tbar__end"></span></div>
+    <dl class="tbar__text"><dt>Now</dt><dd>${esc(bar.now)}</dd>${bar.next ? `<dt>Next</dt><dd>${esc(bar.next)}</dd>` : ''}</dl>
+  </div>`
 }
 
-/** The current leg as a line: stops as dots, the travelled part strong, the rider as a ring, the exit as the orange dot. */
-function routeLine(line: RouteLine) {
-  const exit = line.stops.length - 1
-  const from = line.walking ? WALK : 0
-  const share = (stop: number) => (exit ? from + ((1 - from) * stop) / exit : 1)
-  const pct = (stop: number) => `${(share(stop) * 100).toFixed(2)}%`
-  const marks: string[] = []
-  if (line.walking) marks.push(`<i class="sp-route__walk" style="width:${from * 100}%"></i>`)
-  marks.push(`<i class="sp-route__rail" style="left:${from * 100}%"></i>`)
-  const position = line.position
-  if (position) marks.push(`<i class="sp-route__done" style="left:${from * 100}%;width:${((share(position) - from) * 100).toFixed(2)}%"></i>`)
-  for (let stop = 0; stop < exit; stop++) {
-    marks.push(`<i class="sp-route__stop${position !== null && stop <= position ? ' is-done' : ''}" style="left:${pct(stop)}"></i>`)
-  }
-  marks.push('<i class="sp-route__exit"></i>')
-  if (position !== null) marks.push(`<i class="sp-route__here" style="left:${pct(position)}"></i>`)
-  return `<div class="sp-route" aria-hidden="true"><div class="sp-route__line">${marks.join('')}</div>${routeNames(line, share)}</div>`
+const value = (n: number | string, approx = false) => `${approx ? '<i aria-label="about">~</i>' : ''}${esc(n)}<small>min</small>`
+
+/** D2: on the way to a stop: one sentence, then walk, departure and buffer side by side. */
+export function accessPanel(s: AccessStatus) {
+  return `<div class="rpanel rpanel--${s.state}" role="status">
+    <p class="rpanel__say">${esc(s.say)}${s.next ? `<span>${esc(s.next)}</span>` : ''}</p>
+    <dl class="rpanel__vals">
+      <div><dt>Walk</dt><dd>${value(s.walk)}</dd></div>
+      <div><dt>${esc(s.leaves)}</dt><dd>${value(s.departs, s.approx)}${s.late ? `<b class="rpanel__late">+${s.late}</b>` : ''}</dd></div>
+      <div class="rpanel__buffer"><dt>Buffer</dt><dd>${value(s.buffer)}</dd></div>
+    </dl>
+  </div>`
 }
 
-/**
- * The live block in the dark head of the ride screen: two lines of text with the minutes beside
- * them, over the route line. In the alarm the title takes the size of the minutes.
- */
-export function liveBlock(text: LiveText | null, line: RouteLine, link: string | null = null) {
+/** On board and at the alarm: the minutes large, the count and the next stop beside them. */
+export function livePanel(text: LiveText | null) {
   if (!text) return ''
-  const value = text.minutes === null ? '' : `<span class="sp-ride__value">${text.minutes}<small>min</small></span>`
-  return `<div class="sp-ride${text.alarm ? ' is-alarm' : ''}${text.soon ? ' is-soon' : ''}">
-    <div class="sp-ride__top"><div class="sp-ride__text"><strong class="sp-ride__title">${esc(text.title)}</strong><p>${esc(text.detail)}</p></div>${value}</div>
-    ${routeLine(line)}
-    ${link ? `<p class="sp-ride__link">${esc(link)}</p>` : ''}
+  const v = text.minutes === null ? '' : `<span class="rpanel__value">${value(text.minutes)}</span>`
+  return `<div class="rpanel${text.alarm ? ' is-alarm' : ''}${text.soon ? ' is-soon' : ''}" role="status">
+    <div class="rpanel__top"><div class="rpanel__text"><strong>${esc(text.title)}</strong><p>${esc(text.detail)}</p></div>${v}</div>
   </div>`
 }

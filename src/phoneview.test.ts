@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Departure, Trip } from './model'
 import {
-  byStop, departureList, departureRows, exitChoices, exitList, favoriteList, GESTURES, glassesLine, homeSections, homeTagline, homeVisit, lastRide, LIABILITY_TEXT, liveText,
-  PRIVACY_TEXT, RECENT_ARRIVAL, rideNoticeText, routeLine, settingsSummary, SOURCES_TEXT, startBar, toneTestNote, updatedLine,
+  byStop, departureList, departureRows, exitChoices, exitList, favoriteList, GESTURES, homeSections, homeTagline, homeVisit, lastRide, LIABILITY_TEXT, liveText,
+  PRIVACY_TEXT, RECENT_ARRIVAL, rideNoticeText, settingsSummary, SOURCES_TEXT, startBar, toneTestNote, headStatus,
 } from './phoneview'
 import { progressOf, rideState, type Receipt, type Ride } from './ride'
 
@@ -43,11 +43,11 @@ describe('liveText', () => {
   it('counts stops and minutes on board without repeating the destination', () => {
     expect(live(at(7, 48))).toEqual({
       phase: 'ride',
-      text: { title: '3 stops to go', minutes: 5, alarm: false, detail: 'Arrives 07:53' },
+      text: { title: '3 stops to go', minutes: 5, alarm: false, detail: 'Next stop: Schwarzer Bär' },
     })
     expect(live(at(7, 49, 30))).toEqual({
       phase: 'ride',
-      text: { title: '2 stops to go', minutes: 4, alarm: false, detail: 'Arrives 07:53' },
+      text: { title: '2 stops to go', minutes: 4, alarm: false, detail: 'Next stop: Goetheplatz' },
     })
   })
 
@@ -74,75 +74,17 @@ describe('liveText', () => {
     })
   })
 
-  it('names the next line when a change follows', () => {
+  it('names the next stop on board; the next line stands in the progress (D2, D3)', () => {
     const r = ride(at(7, 48))
     const next: Trip = { ...trip(), tripId: '2', line: 'Tram 4', calls: ['Steintor', 'Kröpcke'].map((name, i) => ({ stop: stop(name), arr: at(7, 58 + i * 2), dep: at(7, 58 + i * 2) })) }
     r.legs.push({ kind: 'ride', trip: next, boardIdx: 0, exitIdx: 1 })
     r.fetchedAt.push(at(7, 48))
     const v = rideState(r, at(7, 48))
-    expect(liveText(r, v.phase, progressOf(r, v, at(7, 48)), at(7, 48), false)?.detail).toBe('Arrives 07:53, then Tram 4')
+    expect(liveText(r, v.phase, progressOf(r, v, at(7, 48)), at(7, 48), false)?.detail).toBe('Next stop: Schwarzer Bär')
   })
 
   it('has nothing to say after arrival', () => {
     expect(live(at(8, 30)).text).toBeNull()
-  })
-})
-
-describe('routeLine', () => {
-  const line = (t: number, extra: Partial<Ride> = {}) => {
-    const r = ride(t, extra)
-    const v = rideState(r, t)
-    return { phase: v.phase.k, ...routeLine(r, v.phase, progressOf(r, v, t)) }
-  }
-
-  it('has travelled nothing while walking to the stop, and starts at "You"', () => {
-    const l = line(at(7, 44))
-    expect(l.stops).toEqual(['Am Küchengarten', 'Schwarzer Bär', 'Goetheplatz', 'Steintor'])
-    expect(l).toMatchObject({ walking: true, position: null })
-    expect(l.labels).toEqual([
-      { text: 'You', at: 'you', strong: false },
-      { text: 'Am Küchengarten', at: 0, strong: false },
-      { text: 'Steintor', at: 3, strong: true },
-    ])
-  })
-
-  it('stands at the boarding stop when there is no walk', () => {
-    const l = line(at(7, 44), { walkMin: undefined })
-    expect(l).toMatchObject({ walking: false, position: 0 })
-    expect(l.labels).toEqual([
-      { text: 'Am Küchengarten', at: 0, strong: true },
-      { text: 'Steintor', at: 3, strong: true },
-    ])
-  })
-
-  it('names boarding, the stop just left and the exit on board', () => {
-    const l = line(at(7, 51, 10))
-    expect(l).toMatchObject({ phase: 'warn', position: 2 })
-    expect(l.labels).toEqual([
-      { text: 'Am Küchengarten', at: 0, strong: false },
-      { text: 'Goetheplatz', at: 2, strong: true },
-      { text: 'Steintor', at: 3, strong: true },
-    ])
-  })
-
-  it('drops the boarding stop when the name of the position would run into it', () => {
-    const l = line(at(7, 49, 10))
-    expect(l).toMatchObject({ position: 1 })
-    expect(l.labels).toEqual([
-      { text: 'Schwarzer Bär', at: 1, strong: true },
-      { text: 'Steintor', at: 3, strong: true },
-    ])
-  })
-
-  it('stands between the last stop and the exit during the alarm, before and after the arrival', () => {
-    for (const t of [at(7, 52, 30), at(7, 53, 20)]) {
-      const l = line(t)
-      expect(l).toMatchObject({ phase: 'alarm', position: 2.5 })
-      expect(l.labels).toEqual([
-        { text: 'Am Küchengarten', at: 0, strong: false },
-        { text: 'Steintor', at: 3, strong: true },
-      ])
-    }
   })
 })
 
@@ -168,17 +110,10 @@ describe('rideNoticeText', () => {
     expect(rideNoticeText('lost')).toEqual({ ...gone, text: 'The phone beeps instead.', button: null, action: null })
   })
 
-  it('names a connected pair of glasses and stays silent otherwise', () => {
-    expect(glassesLine('connected')).toBe('Glasses connected')
-    expect(glassesLine('disconnected')).toBeNull()
-    expect(glassesLine('unknown')).toBeNull()
-  })
-})
-
-describe('updatedLine', () => {
-  it('gives the time of the last update of the current leg and nothing else', () => {
-    expect(updatedLine(ride(at(7, 51)), 0)).toBe('Updated 07:51')
-    expect(updatedLine(ride(at(7, 51), { fetchedAt: [] }), 0)).toBe('Updated 07:44')
+  it('says glasses and the last live update in one line beside "End ride" (D9)', () => {
+    expect(headStatus('connected', ride(at(7, 51)), 0)).toBe('Glasses on, live 07:51')
+    expect(headStatus('disconnected', ride(at(7, 51)), 0)).toBe('Live 07:51')
+    expect(headStatus('unknown', ride(at(7, 51), { fetchedAt: [] }), 0)).toBe('Live 07:44')
   })
 })
 
@@ -274,7 +209,7 @@ describe('Paket 3', () => {
   const receipt = (more: Partial<Receipt> = {}): Receipt => ({ dest: 'Work', start: at(7, 47), end: at(7, 52, 20), min: 6, hints: [], inputs: 0, ...more })
 
   it('orders the start page by who opens it (B7)', () => {
-    expect(homeSections('first')).toEqual(['how', 'quick', 'favorites', 'settings'])
+    expect(homeSections('first')).toEqual(['quick', 'favorites', 'settings', 'how'])
     expect(homeSections('arrived')).toEqual(['last', 'quick', 'favorites', 'settings', 'how'])
     expect(homeSections('returning')).toEqual(['quick', 'favorites', 'last', 'settings', 'how'])
     expect(homeTagline('first')).toBe('Tells you one stop ahead.')
