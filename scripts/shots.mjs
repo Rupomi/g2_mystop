@@ -23,12 +23,14 @@ const STATES = [
   { name: 'departures', query: 'demo=1&scr=deps' },
   { name: 'settings', query: 'demo=1&scr=settings' },
   { name: 'favorite', query: 'demo=1&scr=fav' },
+  { name: 'plan', query: 'demo=1&scr=plan' },
   { name: 'exit', query: 'demo=1&scr=exit' },
   { name: 'ride', query: 'demo=1&scr=ride&at=07:44', phases: ['access', 'ride', 'warn', 'alarm', 'arrived'] },
   { name: 'ride-tone-on', query: 'demo=1&scr=ride&at=07:44&tone=1', phases: ['access'] },
   { name: 'ride-short-hop', query: 'demo=1&scr=ride&at=07:44&short=1', phases: ['warn', 'alarm'] },
   { name: 'ride-glasses-off', query: 'demo=1&scr=ride&at=07:44&glasses=off', phases: ['access'] },
   { name: 'ride-glasses-off-tone', query: 'demo=1&scr=ride&at=07:44&glasses=off&tone=1', phases: ['access'] },
+  { name: 'ride-long-name', query: 'demo=1&scr=ride&at=07:44&long=1', phases: ['access', 'alarm'] },
   { name: 'ride-timetable', query: 'demo=1&scr=ride&at=07:44&timetable=1', phases: ['warn', 'alarm'] },
 ]
 

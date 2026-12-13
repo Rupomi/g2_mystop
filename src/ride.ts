@@ -34,6 +34,10 @@ export interface Ride {
   pos?: PosCheck
   /** F-35: the walk before each ride leg, step by step (index 0 = to the first stop). */
   walks?: (Move[] | null)[]
+  /** D2: the planned minutes of the walk before each ride leg (null without one), for the buffer at a change. */
+  walkMins?: (number | null)[]
+  /** F-08, D2: planned from a chosen start: the metres from it to the first stop. */
+  startM?: number
   /** F-34: the source's id of the connection from leg `from` on, to refresh all of it at once. */
   itin?: { id: string; from: number }
   /** F-34: refreshing the whole connection failed this often in a row (2 = off for this ride). */

@@ -26,6 +26,18 @@ const DRIFT = typeof location !== 'undefined' && new URLSearchParams(location.se
 /** The bus waits at Goetheplatz until 40 s before Steintor. */
 const SHORT = typeof location !== 'undefined' && new URLSearchParams(location.search).has('short')
 
+/** `?demo=1&long=1`: Steintor is called "Hannover-Mergenthaler Weg", a long name for the phone titles (D8). */
+const LONG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('long')
+
+/** Where the buses meet Line 6. */
+const HUB = LONG ? 'Hannover-Mergenthaler Weg' : 'Steintor'
+
+/**
+ * `?demo=1&late=2`: the demo rider sets off this many minutes later than planned, so the buffer
+ * on the walk to the stop gets tight (2) or runs out (3) (D2).
+ */
+const LATE = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('late') ?? 0) || 0 : 0
+
 /** `?demo=1&skip=1`: Line 6 does not stop at Messe/Ost with the first live update, so the ride ends one stop earlier (F-29). */
 const SKIP = typeof location !== 'undefined' && new URLSearchParams(location.search).has('skip')
 
@@ -64,13 +76,13 @@ const MIN = 60_000
 const COORD: Record<string, [number, number]> = {
   'Wasserstadt Limmer': [52.3816, 9.6862], 'Steinfeldstraße': [52.3803, 9.6905], 'Tegtmeyerstraße': [52.3781, 9.6934],
   'Wunstorfer Straße': [52.375, 9.6952], 'Leinaustraße': [52.3735, 9.7022], 'Am Küchengarten': [52.3691, 9.716],
-  'Goetheplatz': [52.3723, 9.7287], 'Steintor': [52.3751, 9.7337], 'Hauptbahnhof/Rosenstraße': [52.377, 9.7378],
+  'Goetheplatz': [52.3723, 9.7287], 'Steintor': [52.3751, 9.7337], 'Hannover-Mergenthaler Weg': [52.3751, 9.7337], 'Hauptbahnhof/Rosenstraße': [52.377, 9.7378],
   'Hauptbahnhof/ZOB': [52.379, 9.7426], 'Kröpcke': [52.3745, 9.7386], 'Aegidientorplatz': [52.3678, 9.7431],
   'Messe/Ost (EXPO-Plaza)': [52.3207, 9.8148], 'Seelze Bahnhof': [52.3961, 9.5975],
 }
 const stop = (name: string): Stop => {
   const [lat, lon] = COORD[name] ?? [52.37, 9.73]
-  return { id: `demo:${name}`, name, lat, lon }
+  return { id: `demo:${name}`, name, lat, lon, city: 'Hannover' }
 }
 
 interface Line {
@@ -81,11 +93,11 @@ interface Line {
   offs: number[]
 }
 
-const BUS = ['Steinfeldstraße', 'Tegtmeyerstraße', 'Wunstorfer Straße', 'Leinaustraße', 'Am Küchengarten', 'Goetheplatz', 'Steintor', 'Hauptbahnhof/Rosenstraße', 'Hauptbahnhof/ZOB']
+const BUS = ['Steinfeldstraße', 'Tegtmeyerstraße', 'Wunstorfer Straße', 'Leinaustraße', 'Am Küchengarten', 'Goetheplatz', HUB, 'Hauptbahnhof/Rosenstraße', 'Hauptbahnhof/ZOB']
 const NET: Line[] = [
   { line: 'Bus 170', mode: 'BUS', rt: false, stations: ['Wasserstadt Limmer', ...BUS], offs: [0, 1, 2, 4, 7, 9, 11, 13, 15, 19] },
   { line: 'Bus 700', mode: 'BUS', rt: true, stations: ['Seelze Bahnhof', 'Seelze Bredenbeeke', 'Letter Kastanienplatz', 'Letter Klöcknerstraße', 'Zum Buchengarten', 'Martin-Luther-Kirche', 'Tegtmeyerallee', ...BUS], offs: [0, 4, 9, 12, 13, 15, 16, 19, 20, 22, 25, 27, 29, 31, 33, 37] },
-  { line: 'Line 6', mode: 'SUBWAY', rt: true, stations: ['Steintor', 'Kröpcke', 'Aegidientorplatz', 'Marienstraße', 'Braunschweiger Platz', 'Freundallee', 'Kerstingstraße', 'Kinderkrankenhaus Auf der Bult', 'Zuschlagstraße', 'Bünteweg/TiHo', 'August-Madsack-Straße', 'Seelhorster Allee', 'Emslandstraße', 'Brabeckstraße', 'Feldbuschwende', 'Kronsberg', 'Krügerskamp', 'Stockholmer Allee', 'Messe/Ost (EXPO-Plaza)'], offs: [0, 1, 3, 4, 5, 7, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21, 23, 25] },
+  { line: 'Line 6', mode: 'SUBWAY', rt: true, stations: [HUB, 'Kröpcke', 'Aegidientorplatz', 'Marienstraße', 'Braunschweiger Platz', 'Freundallee', 'Kerstingstraße', 'Kinderkrankenhaus Auf der Bult', 'Zuschlagstraße', 'Bünteweg/TiHo', 'August-Madsack-Straße', 'Seelhorster Allee', 'Emslandstraße', 'Brabeckstraße', 'Feldbuschwende', 'Kronsberg', 'Krügerskamp', 'Stockholmer Allee', 'Messe/Ost (EXPO-Plaza)'], offs: [0, 1, 3, 4, 5, 7, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21, 23, 25] },
 ]
 
 /** Walking minutes from the demo start to the stops nearby (set by hand for the demo). */
@@ -114,6 +126,34 @@ function run(net: Line, a: string, towards: string, t: number): Trip {
   const id = `demo-${net.line}-${dir}-${start}-${t}`
   if (!runs.has(id)) runs.set(id, { net, idx, start, from: t })
   return build(id)
+}
+
+/** The `k`-th connection from `origin` (after a walk of `walk` min) to `dest`, starting at `t0`. */
+function journeyAt(origin: string, walk: number, dest: string, t0: number, k: number, opts?: PlanOpts): Journey | null {
+  const dep = t0 + (walk + 2) * MIN
+  const legs: Journey['legs'] = []
+  if (walk) legs.push({ kind: 'walk', from: 'Start', to: origin, start: t0, end: t0 + walk * MIN, steps: origin === 'Am Küchengarten' ? homeSteps() : undefined })
+  const pick = (ls: Line[]) => ls[k % ls.length]
+  // A line that runs straight there (also a new connection after a missed change, F-26).
+  const direct = pick(NET.filter(n => n.stations.includes(origin) && n.stations.includes(dest)))
+  // Else with a change at the hub, where the buses meet Line 6. The start can be any
+  // stop of the network (F-08), so both lines are looked up.
+  const first = pick(NET.filter(n => n.stations.includes(origin) && n.stations.includes(HUB)))
+  const second = NET.find(n => n.stations.includes(HUB) && n.stations.includes(dest))
+  const change = (k === 1 ? 3 : 6) * MIN
+  if (direct) {
+    legs.push(legOf(run(direct, origin, dest, dep), origin, dest))
+  } else if (first && second) {
+    const a = run(first, origin, HUB, dep)
+    const atHub = a.calls.find(c => c.stop.name === HUB)!.arr!
+    legs.push(legOf(a, origin, HUB))
+    legs.push({ kind: 'walk', from: HUB, to: HUB, start: atHub, end: atHub + change, steps: changeSteps(opts?.wheelchair) })
+    legs.push(legOf(run(second, HUB, dest, atHub + change), HUB, dest))
+  } else return null
+  const rides = legs.filter((l): l is RideLeg => l.kind === 'ride')
+  const last = rides[rides.length - 1]
+  const id = `demo-it|${rides.map(l => l.trip.tripId).join('|')}`
+  return { id, legs, start: t0, end: last.trip.calls[last.exitIdx].arr!, transfers: rides.length - 1 }
 }
 
 /** Rebuilds a run from its id, so a ride resumed after a page reload still gets updates. */
@@ -210,33 +250,10 @@ export const demoSource: TransitSource = {
   async planJourney(from, to, time, opts?: PlanOpts): Promise<Journey[]> {
     const origin = 'id' in from && from.id ? from.id.replace('demo:', '') : NEARBY[0][0]
     const walk = 'id' in from && from.id ? 0 : NEARBY.find(n => n[0] === origin)?.[1] ?? 5
-    const dest = to.name
+    if (to.name === origin) return []
     const t0 = minute(Math.max(time ?? 0, now()))
-    const dep = t0 + (walk + 2) * MIN
-    const legs: Journey['legs'] = []
-    if (dest === origin) return []
-    if (walk) legs.push({ kind: 'walk', from: 'Start', to: origin, start: t0, end: t0 + walk * MIN, steps: origin === 'Am Küchengarten' ? homeSteps() : undefined })
-    // A line that runs straight there (also a new connection after a missed change, F-26).
-    const direct = NET.find(n => n.stations.includes(origin) && n.stations.includes(dest))
-    // Else with a change at Steintor, where the buses meet Line 6. The start can be any
-    // stop of the network (F-08), so both lines are looked up.
-    const HUB = 'Steintor'
-    const first = NET.find(n => n.stations.includes(origin) && n.stations.includes(HUB))
-    const second = NET.find(n => n.stations.includes(HUB) && n.stations.includes(dest))
-    if (direct) {
-      legs.push(legOf(run(direct, origin, dest, dep), origin, dest))
-    } else if (first && second) {
-      const a = run(first, origin, HUB, dep)
-      const atHub = a.calls.find(c => c.stop.name === HUB)!.arr!
-      legs.push(legOf(a, origin, HUB))
-      legs.push({ kind: 'walk', from: HUB, to: HUB, start: atHub, end: atHub + 6 * MIN, steps: changeSteps(opts?.wheelchair) })
-      legs.push(legOf(run(second, HUB, dest, atHub + 6 * MIN), HUB, dest))
-    } else return []
-    const rides = legs.filter(l => l.kind === 'ride')
-    const last = rides[rides.length - 1]
-    if (last.kind !== 'ride') return []
-    const id = `demo-it|${rides.map(l => (l.kind === 'ride' ? l.trip.tripId : '')).join('|')}`
-    return [{ id, legs, start: t0, end: last.trip.calls[last.exitIdx].arr!, transfers: rides.length - 1 }]
+    // D1: three connections 5 min apart; the second takes the other bus and a quicker change.
+    return [0, 1, 2].map(k => journeyAt(origin, walk, to.name, t0 + k * 5 * MIN, k, opts)).filter((j): j is Journey => !!j)
   },
 
   async getTrip(tripId) {
@@ -270,7 +287,7 @@ export function demoPosition(legs: RideLeg[] | undefined): LatLon {
     if (t < dep(l.boardIdx)) {
       if (i > 0) return calls[l.boardIdx].stop
       // F-35: at home, then along the walk to the stop (2 min), then waiting there.
-      const f = (t - (dep(l.boardIdx) - 4 * MIN)) / (2 * MIN)
+      const f = (t - (dep(l.boardIdx) - (4 - LATE) * MIN)) / (2 * MIN)
       if (f <= 0) return DEMO_HOME
       if (f >= 1 || calls[l.boardIdx].stop.name !== 'Am Küchengarten') return calls[l.boardIdx].stop
       return along(HOME_WALK, f)

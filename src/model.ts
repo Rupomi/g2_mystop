@@ -133,6 +133,9 @@ export interface Journey {
 
 export const rideLegs = (j: Journey): RideLeg[] => j.legs.filter((l): l is RideLeg => l.kind === 'ride')
 
+/** F-36: a ride of the connection says it has no room for a wheelchair. */
+export const noWheelchair = (j: Journey): boolean => rideLegs(j).some(l => l.trip.wheelchair === false)
+
 /** Minutes on foot to the first stop (0 without a walk): the walk itself, not the wait after it. */
 export const leadWalkMin = (j: Journey): number => {
   const l = j.legs[0]

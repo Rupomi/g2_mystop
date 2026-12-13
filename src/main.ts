@@ -1,5 +1,6 @@
 import './spurt/tokens.css'
 import './spurt/bundle.css'
+import './spurt/paket4.css'
 import '@fontsource/space-grotesk/latin-700.css' // logo wordmark
 import { LINK_GRACE } from './alert'
 import { boot, onGesture, onGlassesStatus, onMenu, state } from './app'
