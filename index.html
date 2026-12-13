@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>My Stop</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <style>
+      body { margin: 0; background: var(--surface-sunken); color: var(--ink); font-family: var(--font-sans); -webkit-text-size-adjust: 100%; touch-action: manipulation; }
+      a { color: var(--ink); }
+      a:hover { color: var(--ink-muted); }
+      .shell { display: flex; justify-content: center; align-items: flex-start; gap: 48px; }
+      .sp-app { position: relative; width: 100%; max-width: 480px; min-height: 100vh; display: flex; flex-direction: column; background: var(--surface-sunken); }
+      .sp-app > main { flex: 1 1 auto; padding-bottom: 24px; }
+      .back { padding: 12px 16px 0; }
+      .steps { margin: 0; padding: 0; list-style: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 2px; }
+      .steps li { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; font-size: 12px; line-height: 1.25; font-weight: 500; }
+      .steps li.arrow { flex: 0 0 auto; padding-top: 6px; color: var(--ink-muted); }
+      .fine { margin: 0; font-size: 13px; line-height: 1.45; color: var(--ink-muted); }
+      .scrim { position: fixed; inset: 0; z-index: 250; display: flex; flex-direction: column; justify-content: flex-end; background: rgba(30, 31, 34, 0.56); }
+      /* Mode symbols in the route (train, bus, walk). */
+      svg.mode { flex: none; display: inline-block; vertical-align: -3px; margin-right: 6px; fill: currentColor; }
+      .sp-row__tile svg.mode { margin: 0; vertical-align: middle; }
+      .scrim .sp-dialog { max-width: 480px; margin: 0 auto; width: 100%; }
+      /* Start page: a slim header, so the rides come first. */
+      .sp-apphead--compact { padding: 12px var(--app-gutter); }
+      .sp-apphead--compact .sp-apphead__row { align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+      .sp-apphead--compact .sp-apphead__title { font-size: 32px; }
+      .sp-apphead--compact .sp-apphead__meta { margin: 0; font-size: 13px; }
+      /* Logo: the route mark is the M of "My stop" (mark + "y stop"). Cap height of Space Grotesk = 0.70em,
+         so the mark is 0.70em tall and sits on the baseline. */
+      .sp-apphead__title.logo { display: inline-flex; align-items: baseline; gap: 0.05em; font-family: "Space Grotesk", var(--font-sans); font-weight: 700; font-synthesis: none; font-size: 30px; line-height: 1; letter-spacing: -0.045em; }
+      .logo__mark { flex: none; width: 0.7407em; height: 0.7em; overflow: visible; }
+
+      /* Browser preview only: the glasses and the ring, as in the click mockup. */
+      .bench { position: sticky; top: 24px; display: flex; flex-direction: column; gap: 16px; padding: 24px 0; width: 580px; }
+      .bench h2 { margin: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: 8px; border-bottom: 2px solid var(--ink); font-family: var(--font-display); font-size: 28px; line-height: 1; font-weight: 400; }
+      .bench h2 span { font-family: var(--font-sans); font-size: 13px; font-weight: 500; color: var(--ink-muted); }
+      .glass { position: relative; width: 576px; height: 288px; background: #000; border: 2px solid var(--ink); overflow: hidden; }
+      .glass .zone { position: absolute; left: 144px; top: 28px; width: 288px; height: 132px; box-sizing: border-box; border: 1px dashed #4a4a4a; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #7a7a7a; }
+      .glass .band { position: absolute; box-sizing: border-box; white-space: pre; overflow: hidden; font-size: 20px; line-height: 27px; font-weight: 500; }
+      .ring { display: flex; flex-wrap: wrap; gap: 8px; }
+      @media (max-width: 1100px) { .bench { display: none; } }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="sp-app" id="app"></div>
+      <aside class="bench" id="bench" hidden></aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
