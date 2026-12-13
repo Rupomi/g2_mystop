@@ -43,6 +43,8 @@ Built for the Even Hub Challenge (Transit track). Free, no ads, no accounts, GPL
 
 ## Run it
 
+Needs Node 22.13 or newer.
+
 ```
 npm install
 npm run dev          # http://localhost:5186 — phone page plus a glasses preview on wide screens
