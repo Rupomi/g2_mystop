@@ -22,6 +22,12 @@
       svg.mode { flex: none; display: inline-block; vertical-align: -3px; margin-right: 6px; fill: currentColor; }
       .sp-row__tile svg.mode { margin: 0; vertical-align: middle; }
       .scrim .sp-dialog { max-width: 480px; margin: 0 auto; width: 100%; }
+      /* The walk step by step under its route row (F-35), a platform change on a row (F-29). */
+      .walk-steps { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.35; color: var(--ink-muted); }
+      .walk-steps li { display: flex; justify-content: space-between; gap: 12px; }
+      .walk-steps li span:last-child { flex: none; font-variant-numeric: tabular-nums; }
+      .tag-change { align-self: flex-start; margin-top: 6px; padding: 2px 6px; border-radius: 2px; background: var(--warning-soft); color: var(--ink); font-size: 13px; font-weight: 500; }
+      .fine.live { display: flex; align-items: center; gap: 6px; }
       /* Start page: a slim header, so the rides come first. */
       .sp-apphead--compact { padding: 12px var(--app-gutter); }
       .sp-apphead--compact .sp-apphead__row { align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
