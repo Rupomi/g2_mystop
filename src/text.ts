@@ -78,12 +78,13 @@ export const hhmm =(t: number) => {
 export const minsUntil = (t: number, now: number) => Math.max(0, Math.round((t - now) / 60_000))
 
 const BUS_MODES = new Set(['BUS', 'COACH', 'TROLLEYBUS'])
+export const isBus = (mode: string) => BUS_MODES.has(mode)
 
 /** "Pl. 2" for rail, "Bay 2" for buses (as in the mockup). */
-export const track = (t: string | undefined, mode = '') => (t ? `${BUS_MODES.has(mode) ? 'Bay' : 'Pl.'} ${t}` : undefined)
+export const track = (t: string | undefined, mode = '') => (t ? `${isBus(mode) ? 'Bay' : 'Pl.'} ${t}` : undefined)
 
 /** "Platform 2" / "Bay 2" for the phone. */
-export const trackLong = (t: string | undefined, mode = '') => (t ? `${BUS_MODES.has(mode) ? 'Bay' : 'Platform'} ${t}` : undefined)
+export const trackLong = (t: string | undefined, mode = '') => (t ? `${isBus(mode) ? 'Bay' : 'Platform'} ${t}` : undefined)
 
 /** Left text, then spaces up to `col` px, then the right text: a two-column row in one container. */
 export function columns(left: string, right: string, col = 220): string {

@@ -1,14 +1,19 @@
-import { phoneAlert, prime, testText } from './alert'
+import { linkLost, prime, rideNotice, testText } from './alert'
 import { now } from './clock'
 import { bandBox, glassesReady, HI, LO, MID } from './glasses'
 import { freshFix, locationDenied, locationJustFailed } from './location'
 import { boardTime, exitTime, leadWalkMin, rideLegs, type Alert, type Departure, type Favorite, type Journey, type Place, type RideLeg, type Stop, type Trip } from './model'
 import {
-  altStart, endRide, homeFavs, isNear, isReplanning, loadDepartureTrip, nearbyDepartures, onGesture, originCandidates, plan, restoreRide, setAlert, setAltStart, setFavorites,
-  setWheelchair, startJourney, startTripRide, state, subscribe, walkMin, walksOf, wholeRouteLive, type PlanResult, type Via,
+  altStart, endRide, homeFavs, isReplanning, loadDepartureTrip, nearbyDepartures, onGesture, originCandidates, plan, restoreRide, setAlert, setAltStart, setFavorites,
+  allowTone, setWheelchair, soundTone, startJourney, startTripRide, state, subscribe, walkMin, walksOf, type PlanResult, type Via,
 } from './app'
-import { alertMatters, exitAt, hintText, legAlerts, receiptLine, receiptOf, trackChange, type Phase, type Receipt } from './ride'
-import { hhmm, minsUntil, trackLong } from './text'
+import { alertMatters, exitAt, hintText, legAlerts, progressOf, receiptLine, receiptOf, rideState, trackChange, type Phase, type Progress, type Receipt, type Ride } from './ride'
+import {
+  departureList, exitList, favoriteList, GESTURES, glassesLine, homeSections, homeTagline, homeVisit, lastRide, LIABILITY_TEXT, liveMinute, liveText, PRIVACY_TEXT, rideNoticeText,
+  routeLine, SOURCES_TEXT, startBar, toneTestNote, updatedLine, type DepartureList, type HomeSection,
+} from './phoneview'
+import { esc, liveBlock } from './spurt/ride'
+import { hhmm, isBus, minsUntil, trackLong } from './text'
 import { metres, type Move } from './walk'
 
 // Phone page in the Spurt look of the click mockup: one screen at a time, Quick ride first
@@ -22,15 +27,13 @@ const CP: Record<string, number> = {
   close: 58829, chevron_right: 58828, lock: 59545, visibility: 59636, delete: 59694, info: 59534, cloud_off: 58049,
   report: 61522, warning: 61571, check: 58984, sync: 58919, schedule: 61398,
 }
-const esc = (s: string | number) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 const ic = (name: string, size = 24) =>
   `<span class="sp-icon sp-msym" aria-hidden="true" style="width:${size}px;height:${size}px;font-size:${size}px">${String.fromCodePoint(CP[name] ?? CP.info)}</span>`
 
 // Small mode symbols for the route: train, bus or on foot. The Spurt icon font subset has no
 // transport glyphs, so these are inline SVGs drawn on the same sharp 24 px grid.
 type Mode = 'bus' | 'rail' | 'walk'
-const BUS_MODES = new Set(['BUS', 'COACH', 'TROLLEYBUS'])
-const modeOf = (m: string): Mode => (BUS_MODES.has(m) ? 'bus' : 'rail')
+const modeOf = (m: string): Mode => (isBus(m) ? 'bus' : 'rail')
 const MODE_PATH: Record<Mode, string> = {
   bus: 'M4 3h16v15h-1v3h-3v-3H8v3H5v-3H4zM6 5v6h12V5zm0 8v2h3v-2zm9 0v2h3v-2z',
   rail: 'M5 2h14v15h-2.2l2.2 4h-2.3l-2.2-4H9.5l-2.2 4H5l2.2-4H5zm2 2v6h10V4zm0 8v2h3v-2zm7 0v2h3v-2z',
@@ -40,30 +43,46 @@ const MODE_NAME: Record<Mode, string> = { bus: 'Bus', rail: 'Train', walk: 'Walk
 const modeIc = (m: Mode, size = 18) =>
   `<svg class="mode mode--${m}" viewBox="0 0 24 24" width="${size}" height="${size}" role="img" aria-label="${MODE_NAME[m]}"><path fill-rule="evenodd" d="${MODE_PATH[m]}"/></svg>`
 
+/** Symbols the icon font subset lacks, on the same sharp 24 px grid. */
+const SVG_PATH = {
+  flag: 'M5 3h2v1h12l-3 4.5 3 4.5H7v8H5z',
+  tune: 'M3 6h10v2H3zm14 0h4v2h-4zm-3-2h2v6h-2zM3 16h4v2H3zm8 0h10v2H11zm-3-2h2v6H8z',
+}
+const svgIc = (name: keyof typeof SVG_PATH, size = 24) =>
+  `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${SVG_PATH[name]}"/></svg>`
+
+/** A name with a break allowed after each "/", so long stop names wrap there (B4). */
+const brk = (name: string) => esc(name).replace(/\//g, '/<wbr>')
+
 const act = (a: string, i?: number | string) => `data-act="${a}"${i !== undefined ? ` data-i="${esc(i)}"` : ''}`
 
 // The logo: the route draws the M of "My stop"; its right leg runs to the baseline and ends at your stop (orange dot).
 // Units as in the video end card: stroke 7, dot r 6; the viewBox is the outer edge, so its height is the cap height.
 const LOGO_MARK = `<svg class="logo__mark" viewBox="2.5 4.5 45.5 43" aria-hidden="true"><path d="M6 44V8L24 30L42 8V41.5" fill="none" stroke="currentColor" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/><circle cx="42" cy="41.5" r="6" fill="var(--signal)"/></svg>`
 
-function appHeader(o: { title: string; meta?: string; dark?: boolean; compact?: boolean; logo?: boolean; scores?: { label: string; value: string; unit?: string }[] }) {
+function appHeader(o: { title: string; meta?: string; dark?: boolean; compact?: boolean; logo?: boolean; small?: boolean; badge?: string; live?: string; scores?: { label: string; value: string; unit?: string }[] }) {
   const meta = o.meta ? `<p class="sp-apphead__meta">${esc(o.meta)}</p>` : ''
-  const title = o.logo ? `<h1 class="sp-apphead__title logo" aria-label="${esc(o.title)}">${LOGO_MARK}<span aria-hidden="true">${esc(o.title.slice(1))}</span></h1>` : `<h1 class="sp-apphead__title">${esc(o.title)}</h1>`
-  return `<header class="sp-apphead${o.dark ? ' sp-apphead--dark' : ''}${o.compact ? ' sp-apphead--compact' : ''}"${o.dark ? ' data-theme="dark"' : ''}>
+  const title = o.logo ? `<h1 class="sp-apphead__title logo" aria-label="${esc(o.title)}">${LOGO_MARK}<span aria-hidden="true">${esc(o.title.slice(1))}</span></h1>` : `<h1 class="sp-apphead__title">${brk(o.title)}</h1>`
+  return `<header class="sp-apphead${o.dark ? ' sp-apphead--dark' : ''}${o.compact ? ' sp-apphead--compact' : ''}${o.small ? ' sp-apphead--small' : ''}"${o.dark ? ' data-theme="dark"' : ''}>
+    ${o.badge ? `<div class="sp-apphead__badge">${o.badge}</div>` : ''}
     <div class="sp-apphead__row">${title}${o.compact ? meta : ''}</div>
     ${o.compact ? '' : meta}
+    ${o.live ?? ''}
     ${o.scores?.length ? `<dl class="sp-apphead__scores">${o.scores.map(s => `<div class="sp-apphead__score"><dt>${esc(s.label)}</dt><dd>${esc(s.value)}${s.unit ? `<small>${esc(s.unit)}</small>` : ''}</dd></div>`).join('')}</dl>` : ''}
   </header>`
 }
-const group = (title: string, meta: string | undefined, rows: string) =>
-  `<section class="sp-list" aria-label="${esc(title)}"><header class="sp-list__head"><h2 class="sp-list__title">${esc(title)}</h2>${meta ? `<span class="sp-list__meta">${esc(meta)}</span>` : ''}</header><div class="sp-list__rows" role="list">${rows}</div></section>`
+/** `metaIcon`: a symbol before the text beside the title. */
+const group = (title: string, meta: string | undefined, rows: string, metaIcon = '') =>
+  `<section class="sp-list" aria-label="${esc(title)}"><header class="sp-list__head"><h2 class="sp-list__title">${esc(title)}</h2>${meta ? `<span class="sp-list__meta">${metaIcon}${esc(meta)}</span>` : ''}</header><div class="sp-list__rows" role="list">${rows}</div></section>`
+/** Rows without a head, where the row says it all. */
+const bareGroup = (label: string, rows: string) => `<section class="sp-list" aria-label="${esc(label)}"><div class="sp-list__rows" role="list">${rows}</div></section>`
 const emptyGroup = (title: string, e: { icon: string; title: string; text?: string }) =>
   `<section class="sp-list" aria-label="${esc(title)}"><header class="sp-list__head"><h2 class="sp-list__title">${esc(title)}</h2></header><div class="sp-empty">${ic(e.icon, 32)}<span class="sp-empty__title">${esc(e.title)}</span>${e.text ? `<span class="sp-empty__text">${esc(e.text)}</span>` : ''}</div></section>`
 function row(o: { icon?: string; svg?: string; title: string; meta?: string; on?: string }) {
   const tag = o.on ? 'button' : 'div'
   return `<${tag} ${o.on ? `type="button" ${o.on}` : ''} class="sp-row${o.on ? ' sp-row--link' : ''} sp-row--settings" role="listitem">
     ${o.svg || o.icon ? `<span class="sp-row__tile">${o.svg ?? ic(o.icon!)}</span>` : ''}
-    <span class="sp-row__main"><span class="sp-row__title">${esc(o.title)}</span>${o.meta ? `<span class="sp-row__meta"><span class="sp-row__meta-text">${esc(o.meta)}</span></span>` : ''}</span>
+    <span class="sp-row__main"><span class="sp-row__title">${brk(o.title)}</span>${o.meta ? `<span class="sp-row__meta"><span class="sp-row__meta-text">${esc(o.meta)}</span></span>` : ''}</span>
     ${o.on ? `<span class="sp-icon sp-msym sp-row__chev" aria-hidden="true" style="width:24px;height:24px;font-size:24px">${String.fromCodePoint(CP.chevron_right)}</span>` : ''}
   </${tag}>`
 }
@@ -98,22 +117,23 @@ const sec = (html: string, style = '') => `<div class="sp-screen__sec"${style ? 
 const button = (o: { label: string; variant?: string; icon?: string; on: string; block?: boolean; large?: boolean }) =>
   `<button type="button" ${o.on} class="sp-btn sp-btn--${o.variant ?? 'outline'}${o.large ? ' sp-btn--l' : ''}${o.block ? ' sp-btn--block' : ''}">${o.icon ? ic(o.icon, 20) : ''}${esc(o.label)}</button>`
 const back = (label: string, to: string) => `<div class="back">${button({ label, variant: 'link', icon: 'arrow_back', on: act('go', to) })}</div>`
-function actionBar(o: { label: string; icon?: string; on: string; off?: boolean; hint?: string }) {
+/** B6: orange belongs to starting a ride; `ink` is for every other main action. No arrow on either. */
+function actionBar(o: { label: string; icon?: string; on: string; off?: boolean; hint?: string; ink?: boolean }) {
   return `<div class="sp-action">
     ${o.off && o.hint ? `<span class="sp-action__hint" id="sp-action-hint">${ic('info', 18)}${esc(o.hint)}</span>` : ''}
-    <button type="button" class="sp-action__btn${o.off ? ' is-off' : ''}" ${o.off ? `disabled aria-describedby="sp-action-hint"` : o.on}><span class="sp-action__label">${esc(o.label)}</span>${o.off ? '' : ic(o.icon ?? 'arrow_forward', 28)}</button>
+    <button type="button" class="sp-action__btn${o.ink ? ' sp-action__btn--ink' : ''}${o.off ? ' is-off' : ''}" ${o.off ? `disabled aria-describedby="sp-action-hint"` : o.on}><span class="sp-action__label">${esc(o.label)}</span>${o.off || !o.icon ? '' : ic(o.icon, 28)}</button>
   </div>`
 }
 const searchField = (label: string, placeholder: string, value: string) =>
   `<div class="sp-search" role="search"><label class="sp-vh" for="q">${esc(label)}</label>${ic('search', 20).replace('sp-msym', 'sp-msym sp-search__icon')}<input id="q" class="sp-search__input" type="search" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false"></div>`
-const inlineMsg = (tone: string, icon: string, title: string, text: string) =>
-  `<div class="sp-msg sp-msg--${tone}" role="status"><span class="sp-msg__sign" aria-hidden="true">${ic(icon, 18)}</span><div class="sp-msg__body"><p class="sp-msg__title">${esc(title)}</p>${text ? `<p class="sp-msg__text">${esc(text)}</p>` : ''}</div></div>`
+const inlineMsg = (tone: string, icon: string, title: string, text: string, action = '') =>
+  `<div class="sp-msg sp-msg--${tone}" role="status"><span class="sp-msg__sign" aria-hidden="true">${ic(icon, 18)}</span><div class="sp-msg__body"><p class="sp-msg__title">${esc(title)}</p>${text ? `<p class="sp-msg__text">${esc(text)}</p>` : ''}</div>${action ? `<div class="sp-msg__action sp-msg__action--block">${action}</div>` : ''}</div>`
 const sw = (label: string, hint: string, on: boolean, a: string) =>
   `<div class="sp-switch"><label class="sp-switch__label" for="sw-${a}">${esc(label)}<span class="sp-switch__hint">${esc(hint)}</span></label><button id="sw-${a}" type="button" role="switch" aria-checked="${on}" class="sp-switch__track" ${act(a)}><span class="sp-switch__knob"></span></button></div>`
 
 // ───────── state of the phone page ─────────
 
-type Scr = 'list' | 'qdest' | 'qplan' | 'qorigin' | 'qdep' | 'qstop' | 'new' | 'search' | 'detail'
+type Scr = 'list' | 'qdest' | 'qplan' | 'qorigin' | 'qdep' | 'qstop' | 'new' | 'search' | 'detail' | 'settings'
 
 const ui = {
   scr: 'list' as Scr,
@@ -125,6 +145,8 @@ const ui = {
   origin: null as Stop | null,
   deps: null as Departure[] | 'loading' | 'error' | 'nolocation' | null,
   pick: null as { dep: Departure; trip: Trip; board: number } | null,
+  /** B5: the stop just tapped, orange until the ride screen takes over. */
+  exitPicked: null as number | null,
   draft: { name: '', dest: null as Place | null, start: null as Stop | null },
   searchFor: 'dest' as 'dest' | 'start' | 'from',
   searchCtx: 'new' as 'new' | 'detail' | 'quick',
@@ -201,8 +223,10 @@ let lastKey = ''
 /** Called every second by the app: re-render only when something visible changed. */
 function onTick() {
   const key = JSON.stringify([
+    state.alert.tone, state.lastTone, state.glasses.link, linkLost(state.glasses, Date.now()), state.view?.soon,
     !!state.ride, state.view?.phase, state.view?.stale, state.view?.timetable, state.view?.noData, state.view?.cancelled, state.view?.byPos, isReplanning(), state.favorites.length, state.nearby?.length, locationDenied(), altStart()?.name,
-    state.ride?.legs.map(l => l.trip.calls.map(c => c.arr)), Math.floor(now() / 60_000),
+    state.ride?.legs.map(l => l.trip.calls.map(c => [c.arr, c.dep])), Math.floor(now() / 60_000),
+    state.ride && state.view && liveMinute(state.ride, state.view.phase, now()),
     state.ride?.hints?.length, state.ride?.inputs, state.lastReceipt?.end, state.wheelchair, state.ride?.skipped, state.ride?.itinErr,
     state.ride?.legs.map(l => [l.trip.alerts?.length, l.trip.calls.map(c => [c.track, c.alerts?.length])]),
   ])
@@ -230,32 +254,57 @@ function go(scr: Scr) {
 
 const screens: Record<Scr, () => string> = {
   list() {
-    const favs = state.favorites
     const near = state.nearby
     const from = altStart()
+    const visit = homeVisit({ favorites: state.favorites.length, receipt: state.lastReceipt, now: now() })
     const quickMeta = from ? 'Chosen start' : locationDenied() ? 'Location off' : near?.length ? `Near ${near[0].name}` : 'Finding your location…'
     const nearMeta = from ? (from.kind === 'stop' ? `From ${from.name}` : `From the stops near ${from.name}`)
       : locationDenied()
       ? originCandidates().length ? 'Location off · pick a start stop' : 'Location off · turn it on or pick a start'
       : near?.length ? near.slice(0, 3).map(s => `${s.name} ${walkMin(s.distM)} min`).join(', ') : 'Stops within a few minutes’ walk'
-    const favRows = homeFavs()
-      .map(f => row({ icon: 'location_on', title: f.name, meta: `To ${f.dest.name}${from ? ` · from ${from.name}` : isNear(f) ? ' · you are near it' : f.start ? ` · fixed start ${f.start.name}` : ' · from where you are'}`, on: act('fav', f.id) }))
-      .join('')
+    const favs = favoriteList(homeFavs())
+    const favRows = favs.rows.map(f => row({ icon: 'location_on', title: f.title, meta: f.detail, on: act('fav', f.id) })).join('')
+    const addRow = favs.addRow
+      ? `<button type="button" ${act('newFav')} class="sp-row sp-row--link sp-row--settings sp-row--add" role="listitem"><span class="sp-row__tile">${ic('add')}</span><span class="sp-row__main"><span class="sp-row__title">Add favorite</span></span></button>`
+      : ''
     const steps = [['search', 'Choose'], ['lock', 'Phone away'], ['visibility', 'Glance'], ['location_on', 'Get off']]
       .map(([i, l], k) => `${k ? `<li class="arrow" aria-hidden="true">${ic('arrow_forward', 16)}</li>` : ''}<li>${ic(i, 28)}<span>${l}</span></li>`)
       .join('')
+    const last = state.lastReceipt && lastRide(state.lastReceipt)
+    const section: Record<HomeSection, () => string> = {
+      how: () => sec(`<section class="sp-panel"><div class="sp-panel__head"><div class="sp-panel__titles"><h2 class="sp-panel__title">How to ride</h2></div></div><ol class="steps" aria-label="Choose a destination, put the phone away, glance at the glasses, get off">${steps}</ol></section>`),
+      quick: () => group(
+        'Quick ride', quickMeta,
+        row({ icon: 'search', title: 'Where to?', on: act('go', 'qdest') }) + row({ svg: modeIc('bus', 24), title: from ? 'Departures' : 'Departures nearby', meta: nearMeta, on: act('quick') }) + fromRow('list', true),
+        near?.length && !from && !locationDenied() ? ic('near_me', 16) : '',
+      ),
+      favorites: () => group('Favorites', favs.head, favs.empty ? `<p class="fine">${esc(favs.empty)}</p>` : favRows + addRow) + (favs.full ? sec(`<p class="fine">${esc(favs.full)}</p>`) : ''),
+      last: () => (last ? group('Last ride', undefined, row({ icon: 'check', title: last.title, meta: last.detail })) : ''),
+      settings: () => bareGroup('Settings', row({ svg: svgIc('tune'), title: 'Settings', on: act('go', 'settings') })),
+    }
     return `<main>
-      ${appHeader({ title: 'My stop', meta: 'Tells you one stop ahead.', dark: true, compact: true, logo: true })}
-      ${group('Quick ride', quickMeta, row({ icon: 'search', title: 'Where to?', meta: from ? `Type a destination · plans from ${from.name}` : 'Type a destination · plans from here', on: act('go', 'qdest') }) + row({ icon: 'near_me', title: from ? 'Departures' : 'Departures nearby', meta: nearMeta, on: act('quick') }) + fromRow('list'))}
-      ${favs.length ? group('Favorites', `${favs.length} of 6 · ${from ? 'start from your chosen start' : 'start where you are'}`, favRows) : emptyGroup('Favorites', { icon: 'location_on', title: 'No favorite yet', text: 'Add a place you ride to often. Until then, use “Where to?” or start a quick ride from the glasses.' })}
-      ${state.lastReceipt ? receiptGroup('Last ride', state.lastReceipt, true) : ''}
-      ${settingsSection()}
-      ${sec(`<section class="sp-panel"><div class="sp-panel__head"><div class="sp-panel__titles"><h2 class="sp-panel__title">How to ride</h2></div></div><ol class="steps" aria-label="Choose a destination, put the phone away, glance at the glasses, get off">${steps}</ol></section>`)}
-      ${sec(`<p class="fine">On the glasses: press picks, swipe pages, long press ends a ride, double press closes the app.</p>`)}
-      ${sec(`<p class="fine">Timetables and live times: <a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous and its sources</a>. Stop data © OpenStreetMap contributors. Hints without guarantee; announcements on site take priority.</p>`)}
-      ${sec(`<p class="fine">My Stop ${esc(__APP_VERSION__)}${demoMode ? ' · demo: simulated times, 6× speed' : ''}</p>`)}
+      ${appHeader({ title: 'My stop', meta: homeTagline(visit), dark: true, compact: true, logo: true })}
+      ${homeSections(visit).map(k => section[k]()).join('')}
     </main>
-    ${actionBar({ label: 'Add favorite', icon: 'add', on: act('newFav'), off: favs.length >= 6, hint: '6 favorites at most. Delete one to make room.' })}`
+    ${favs.addBar ? actionBar({ label: 'Add favorite', icon: 'add', on: act('newFav') }) : ''}`
+  },
+
+  /** B7: settings for every ride, the gestures and the small print. The tone has a test because whether it plays with the phone locked depends on the phone. */
+  settings() {
+    const t = ui.alertTest
+    return `<main>
+      ${back('My Stop', 'list')}
+      ${appHeader({ title: 'Settings' })}
+      ${sec(sw('Wheelchair', 'Step-free routes and lifts.', state.wheelchair, 'wheelchair'))}
+      ${sec(sw('Tone', 'Beeps with “Get off”.', state.alert.tone, 'alertTone'))}
+      ${sec(button({ label: t === 'waiting' ? 'Testing…' : 'Test tone in 10 s', icon: 'schedule', on: act('alertTest'), block: true }) + `<p class="fine" role="status" style="margin-top:8px">${esc(toneTestNote(t))}</p>`)}
+      <section class="sp-list" aria-label="On the glasses"><header class="sp-list__head"><h2 class="sp-list__title">On the glasses</h2></header></section>
+      ${sec(`<table class="gestures"><tbody>${GESTURES.map(([g, does]) => `<tr><th scope="row">${esc(g)}</th><td>${esc(does)}</td></tr>`).join('')}</tbody></table>`)}
+      <section class="sp-list" aria-label="About"><header class="sp-list__head"><h2 class="sp-list__title">About</h2><span class="sp-list__meta">My Stop ${esc(__APP_VERSION__)}${demoMode ? ', demo at 6× speed' : ''}</span></header></section>
+      ${sec(`<p class="fine">${esc(PRIVACY_TEXT)}</p>`)}
+      ${sec(`<p class="fine">${esc(SOURCES_TEXT.before)}<a href="https://transitous.org/sources/" target="_blank" rel="noopener">${esc(SOURCES_TEXT.link)}</a>${esc(SOURCES_TEXT.after)}</p>`)}
+      ${sec(`<p class="fine">${esc(LIABILITY_TEXT)}</p>`)}
+    </main>`
   },
 
   qdest() {
@@ -272,16 +321,13 @@ const screens: Record<Scr, () => string> = {
     const d = ui.dest!
     const p = ui.plan
     let body = ''
-    let hint = 'Finding the next connection…'
-    let ok = false
+    const bar = startBar(p)
     if (p === 'loading' || !p) body = emptyGroup('Next connection', { icon: 'schedule', title: 'Finding the next connection…' })
-    else if (p === 'error') ((hint = 'No connection to the timetable service'), (body = emptyGroup('Next connection', { icon: 'cloud_off', title: 'No connection', text: 'Check your network and try again.' })))
-    else if (p.k === 'nolocation') ((hint = 'Turn on location or pick a start stop'), (body = emptyGroup('Next connection', { icon: 'near_me', title: 'Location is off', text: 'Allow location for the Even app, or pick a start below.' })))
-    else if (p.k === 'walk') ((hint = 'You can walk there'), (body = emptyGroup('Next connection', { icon: 'location_on', title: 'You can walk there', text: `It is ${p.min} min on foot.` })))
-    else if (p.k === 'none') ((hint = 'No connection found'), (body = emptyGroup('Next connection', { icon: 'info', title: 'No connection found', text: 'Transitous found no connection with up to two changes right now.' })))
+    else if (p === 'error') body = emptyGroup('Next connection', { icon: 'cloud_off', title: 'No connection', text: 'Check your network and try again.' })
+    else if (p.k === 'nolocation') body = emptyGroup('Next connection', { icon: 'near_me', title: 'Location is off', text: 'Allow location for the Even app, or pick a start below.' })
+    else if (p.k === 'walk') body = emptyGroup('Next connection', { icon: 'location_on', title: 'You can walk there', text: `It is ${p.min} min on foot.` })
+    else if (p.k === 'none') body = emptyGroup('Next connection', { icon: 'info', title: 'No connection found', text: 'Transitous found no connection with up to two changes right now.' })
     else {
-      ok = true
-      hint = ''
       body = journeyAlerts(p.journeys[0]) + group('Next connection', legMeta(p.journeys[0], p.via), journeyRows(p.journeys[0], p.via))
     }
     return `<main>
@@ -289,9 +335,9 @@ const screens: Record<Scr, () => string> = {
       ${appHeader({ title: `To ${d.name}`, meta: altStart() ? `From ${altStart()!.name}, leaving now.` : locationDenied() ? 'Location off: planned from your fallback start.' : 'From where you are, leaving now.' })}
       ${body}
       ${group('Start', undefined, fromRow('qplan'))}
-      ${ok ? sec(button({ label: 'Save as favorite', icon: 'star', on: act('saveDest'), block: true, large: true })) : ''}
+      ${bar.ready ? sec(button({ label: 'Save as favorite', icon: 'star', on: act('saveDest'), block: true, large: true })) : ''}
     </main>
-    ${actionBar({ label: 'Start ride', on: act('startPlan'), off: !ok, hint })}`
+    ${actionBar({ label: 'Start ride', on: act('startPlan'), off: !bar.ready, hint: bar.hint })}`
   },
 
   qorigin() {
@@ -306,31 +352,36 @@ const screens: Record<Scr, () => string> = {
 
   qdep() {
     const d = ui.deps
+    const empty = (e: { icon: string; title: string; text?: string }) =>
+      `<section class="sp-list" aria-label="Departures"><div class="sp-empty">${ic(e.icon, 32)}<span class="sp-empty__title">${esc(e.title)}</span>${e.text ? `<span class="sp-empty__text">${esc(e.text)}</span>` : ''}</div></section>`
     let body: string
-    if (d === 'loading' || !d) body = emptyGroup('Next departures', { icon: 'schedule', title: 'Looking for departures…' })
-    else if (d === 'error') body = emptyGroup('Next departures', { icon: 'cloud_off', title: 'No connection', text: 'Check your network and try again.' })
-    else if (d === 'nolocation') body = emptyGroup('Next departures', { icon: 'near_me', title: 'Location is off', text: 'Allow location for the Even app, or pick a start below.' })
-    else if (!d.length) body = emptyGroup('Next departures', { icon: 'schedule', title: 'No departures nearby right now' })
-    else
-      body = group('Next departures', 'Soonest first', d.map((x, i) => row({
-        svg: modeIc(modeOf(x.mode), 24), title: `${x.line} → ${x.headsign}`, on: act('dep', i),
-        meta: [hhmm(x.dep), x.stop.name + (x.walkM ? ` (${walkMin(x.walkM)} min walk)` : ''), trackLong(x.track, x.mode), x.realtime ? 'live' : 'timetable only', wheelTxt(x.wheelchair)].filter(Boolean).join(' · '),
-      })).join(''))
+    if (d === 'loading' || !d) body = empty({ icon: 'schedule', title: 'Looking for departures…' })
+    else if (d === 'error') body = empty({ icon: 'cloud_off', title: 'No connection', text: 'Check your network and try again.' })
+    else if (d === 'nolocation') body = empty({ icon: 'near_me', title: 'Location is off', text: 'Allow location for the Even app, or pick a start below.' })
+    else if (!d.length) body = empty({ icon: 'schedule', title: 'No departures nearby right now' })
+    else body = departures(departureList(d, now(), { walkMin, wheelchair: state.wheelchair }))
     return `<main>
       ${back(ui.origin ? 'Start stop' : 'My Stop', ui.origin ? 'qorigin' : 'list')}
-      ${appHeader({ title: 'Quick ride', meta: ui.origin ? `Departures from ${ui.origin.name}.` : altStart() ? (altStart()!.kind === 'stop' ? `Departures from ${altStart()!.name}.` : `Departures from the stops near ${altStart()!.name}.`) : 'Departures from the stops within a few minutes’ walk.' })}
+      ${appHeader({ title: 'Departures' })}
       ${body}
-      ${ui.origin || d === 'loading' || !d ? '' : group('Start', undefined, fromRow('qdep'))}
+      ${ui.origin || d === 'loading' || !d ? '' : `<section class="sp-list" aria-label="Start"><div class="sp-list__rows" role="list">${fromRow('qdep', true)}</div></section>`}
     </main>`
   },
 
   qstop() {
     const p = ui.pick!
-    const after = p.trip.calls.slice(p.board + 1)
+    const l = exitList(p.trip, p.board)
+    const cells = (time: number, name: string, detail: string) =>
+      `<span class="sp-log__time"><time>${hhmm(time)}</time></span><span class="sp-log__rail" aria-hidden="true"><i class="sp-log__dot"></i></span><span class="sp-log__main"><span class="sp-log__title">${brk(name)}</span><span class="sp-log__meta">${esc(detail)}</span></span>`
     return `<main>
       ${back('Departures', 'qdep')}
-      ${appHeader({ title: `${p.dep.line} → ${p.dep.headsign}`, meta: 'Where do you get off? Tap a stop to start the ride.' })}
-      ${group('Get off at', `${stopsTxt(after.length)} from ${p.dep.stop.name}`, after.map((c, k) => row({ icon: 'location_on', title: c.stop.name, meta: `${stopsTxt(k + 1)} · arrives ${hhmm(c.arr ?? c.dep ?? 0)}`, on: act('exit', k) })).join(''))}
+      ${appHeader({ title: p.dep.headsign, small: true, badge: `<span class="sp-dep__line">${modeIc(modeOf(p.dep.mode), 14)}${esc(p.dep.line)}</span>` })}
+      <section class="sp-log sp-pick" aria-label="Get off at"><header class="sp-list__head"><h2 class="sp-list__title">Get off at</h2><span class="sp-list__meta">Tap to start the ride</span></header>
+        <ol class="sp-log__list">
+          <li class="sp-log__item is-here" aria-current="step">${cells(l.from.time, l.from.name, l.from.detail)}</li>
+          ${l.stops.map(x => `<li class="sp-pick__li"><button type="button" ${act('exit', x.index)} class="sp-log__item sp-pick__stop${ui.exitPicked === x.index ? ' is-picked' : ''}">${cells(x.time, x.name, x.detail)}</button></li>`).join('')}
+        </ol>
+      </section>
     </main>`
   },
 
@@ -345,7 +396,7 @@ const screens: Record<Scr, () => string> = {
       ${group('Destination', undefined, row({ icon: 'location_on', title: d.dest?.name ?? 'Choose destination', meta: 'Where this favorite takes you', on: act('search', 'new:dest') }))}
       ${group('Fixed start', 'Optional', row({ icon: 'near_me', title: d.start?.name ?? 'None · start from your location', meta: 'Used only when location is off', on: act('search', 'new:start') }))}
     </main>
-    ${actionBar({ label: 'Save favorite', on: act('saveFav'), off: missing.length > 0 || !!same, hint: same ? 'Start and destination are the same' : `Still missing: ${missing.join(', ')}` })}`
+    ${actionBar({ label: 'Save favorite', ink: true, on: act('saveFav'), off: missing.length > 0 || !!same, hint: same ? 'Start and destination are the same' : `Still missing: ${missing.join(', ')}` })}`
   },
 
   search() {
@@ -378,20 +429,21 @@ const screens: Record<Scr, () => string> = {
     const legsGroup =
       p === 'loading' || !p ? group(next, 'Finding the next connection…', '')
       : p === 'error' ? group(next, 'No connection to the timetable service', '')
-      : p.k === 'ok' ? journeyAlerts(p.journeys[0]) + group(next, legMeta(p.journeys[0], p.via), journeyRows(p.journeys[0], p.via))
+      : p.k === 'ok' ? journeyAlerts(p.journeys[0]) + group(next, legMeta(p.journeys[0], p.via), journeyRows(p.journeys[0], p.via, true))
       : group(next, p.k === 'walk' ? `It is ${p.min} min on foot` : p.k === 'none' ? 'No connection found' : 'Location off and no start stop', '')
     return `<main>
       ${back('Favorites', 'list')}
       ${appHeader({ title: f.name, meta: `To ${f.dest.name}` })}
       ${legsGroup}
-      ${group('Favorite', undefined, row({ icon: 'location_on', title: f.dest.name, meta: 'Destination', on: act('search', 'detail:dest') }) + row({ icon: 'near_me', title: f.start?.name ?? 'None', meta: 'Fixed start · used only when location is off', on: act('search', 'detail:start') }))}
+      ${group('Favorite', undefined, row({ icon: 'location_on', title: f.dest.name, meta: 'Destination', on: act('search', 'detail:dest') }) + row({ icon: 'near_me', title: f.start?.name ?? 'None', meta: 'Fixed start, if location is off', on: act('search', 'detail:start') }))}
       ${sec(sw('Early warning', 'An extra alert 2 stops ahead.', !!f.early, 'early'))}
       ${sec(
         (f.start && f.dest.kind === 'stop' ? button({ label: 'Swap start and destination', icon: 'sync', on: act('swap'), block: true, large: true }) : '') +
         button({ label: 'Delete favorite', variant: 'danger', icon: 'delete', on: act('askDelete'), block: true, large: true }),
         'display:flex;flex-direction:column;gap:12px',
       )}
-    </main>`
+    </main>
+    ${actionBar({ label: 'Start ride', on: act('startFav'), off: !startBar(p).ready, hint: startBar(p).hint })}`
   },
 }
 
@@ -402,14 +454,27 @@ const detailFav = () => state.favorites.find(f => f.id === ui.detailId)
 
 const FROM_BACK: Partial<Record<Scr, string>> = { list: 'My Stop', qdest: 'Where to?', qplan: 'Connection', qorigin: 'Quick ride', qdep: 'Departures' }
 
-/** The row that opens the search for another start; `from` is the screen to come back to. */
-function fromRow(from: Scr) {
+/** The row that opens the search for another start; `from` is the screen to come back to. `brief` leaves out what the title says already. */
+function fromRow(from: Scr, brief = false) {
   const a = altStart()
   return row({
-    icon: 'near_me', on: act('from', from),
+    svg: svgIc('flag'), on: act('from', from),
     title: a ? `From ${a.name}` : 'Start somewhere else',
-    meta: a ? 'For the next ride · tap to change' : 'A stop or address instead of your location',
+    meta: brief ? (a ? 'Tap to change' : undefined) : a ? 'For the next ride · tap to change' : 'A stop or address instead of your location',
   })
+}
+
+/** B1: the departures under their stop, the minutes large; "~" marks a time from the timetable alone. */
+function departures(list: DepartureList) {
+  const groups = list.groups.map(g => `<section class="sp-deps__group" aria-label="${esc(g.stop)}">
+    <header class="sp-deps__stop"><h2>${esc(g.stop)}</h2>${g.walk ? `<span class="sp-deps__walk">${modeIc('walk', 16)}${esc(g.walk)}</span>` : ''}</header>
+    <div class="sp-deps__rows" role="list">${g.rows.map(r => `<button type="button" ${act('dep', r.index)} class="sp-dep sp-row--link" role="listitem">
+      <span class="sp-dep__line">${modeIc(modeOf(r.mode), 14)}${esc(r.line)}</span>
+      <span class="sp-dep__main"><span class="sp-dep__to">${esc(r.headsign)}</span><span class="sp-dep__detail">${esc(r.detail)}</span></span>
+      <span class="sp-dep__mins"><span class="sp-dep__n">${r.timetable ? '<i aria-label="about">~</i>' : ''}${r.minutes}</span><small>min</small></span>
+    </button>`).join('')}</div>
+  </section>`).join('')
+  return `<div class="sp-deps">${groups}${list.legend ? `<p class="sp-deps__legend"><b>~</b>${esc(list.legend.slice(1))}</p>` : ''}</div>`
 }
 
 const candMeta = (s: Stop) =>
@@ -453,13 +518,14 @@ function legMeta(j: Journey, via: Via) {
   return `${viaTxt(via)} · ${j.transfers ? `${j.transfers} change${j.transfers > 1 ? 's' : ''}` : 'direct'} · arrives ${hhmm(j.end)}`
 }
 
-function journeyRows(j: Journey, via: Via) {
+/** `brief`: without the line that says the walk starts where the rider is (the head says so). */
+function journeyRows(j: Journey, via: Via, brief = false) {
   const rides = rideLegs(j)
   const first = rides[0]
   const walk = leadWalkMin(j)
   const walks = walksOf(j)
   const rows: string[] = []
-  if (walk) rows.push(timeRow({ mode: 'walk', time: hhmm(j.start), dur: `${walk} min`, title: `Walk to ${first.trip.calls[first.boardIdx].stop.name}`, meta: via === 'location' ? 'From where you are' : via === 'chosen' && altStart() ? `From ${altStart()!.name}` : undefined, extra: walkSteps(walks[0]) }))
+  if (walk) rows.push(timeRow({ mode: 'walk', time: hhmm(j.start), dur: `${walk} min`, title: `Walk to ${first.trip.calls[first.boardIdx].stop.name}`, meta: via === 'location' ? (brief ? undefined : 'From where you are') : via === 'chosen' && altStart() ? `From ${altStart()!.name}` : undefined, extra: walkSteps(walks[0]) }))
   rides.forEach((l, i) => {
     const b = l.trip.calls[l.boardIdx]
     const e = l.trip.calls[l.exitIdx]
@@ -484,54 +550,31 @@ function journeyAlerts(j: Journey) {
 
 // ───────── ride ─────────
 
+/** C2 and B3: the one message while the alarm may not reach the rider, with the one tap that changes it. */
+function rideNoticeMessage() {
+  const text = rideNoticeText(rideNotice(state.alert, state.lastTone, linkLost(state.glasses, Date.now())))
+  if (!text) return ''
+  const danger = text.tone === 'danger'
+  const action = text.button ? button({ label: text.button, variant: danger ? 'danger' : 'ink', block: true, on: act(text.action === 'tone' ? 'alertTone' : 'allowTone') }) : ''
+  return sec(inlineMsg(text.tone, danger ? 'report' : 'warning', text.title, text.text, action))
+}
+
 function rideScreen() {
   const r = state.ride!
-  const v = state.view
-  const p = v?.phase
   const t = now()
-  const cur = p && 'leg' in p ? p.leg : r.legs.length - 1
-  // Where the vehicle is on the current leg. On board this follows the phase the glasses show,
-  // so a count the position holds back (D-08) reads the same on both.
-  const lc = r.legs[cur]
-  const passed = p?.k === 'ride' ? lc.exitIdx - p.remaining
-    : p?.k === 'early' ? lc.exitIdx - 2
-    : p?.k === 'warn' ? lc.exitIdx - 1
-    : p?.k === 'alarm' ? lc.exitIdx - (t >= exitAt(r, cur) ? 0 : 1)
-    : p?.k === 'arrived' ? lc.exitIdx
-    : lastPassed(lc, t)
-  // Stops still to ride: the rest of the current leg plus every later leg.
-  const rem = r.legs.reduce((n, l, i) => (i < cur ? n : i > cur ? n + l.exitIdx - l.boardIdx : n + l.exitIdx - passed), 0)
-  const last = r.legs[r.legs.length - 1]
-  const first = r.legs[0]
-  const items: string[] = []
-  const access = p?.k === 'access'
-  const rc = p?.k === 'arrived' ? receiptOf(r) : null
-  if (r.walkMin) items.push(logItem(hhmm(r.startedAt), 'Where you started', `Walk ${r.walkMin} min to ${first.trip.calls[first.boardIdx].stop.name}`, access, 'walk'))
-  r.legs.forEach((l: RideLeg, li) => {
-    const next = r.legs[li + 1]
-    for (let k = l.boardIdx; k <= l.exitIdx; k++) {
-      if (li > 0 && k === l.boardIdx) continue
-      const c = l.trip.calls[k]
-      const when = c.arr ?? c.dep ?? 0
-      const late = c.schedArr && when - c.schedArr >= 60_000 ? ` · +${Math.round((when - c.schedArr) / 60_000)} min` : ''
-      let text = ''
-      let mode: Mode | undefined
-      if (li === 0 && k === l.boardIdx) mode = modeOf(l.trip.mode)
-      if (k === l.exitIdx && next) mode = modeOf(next.trip.mode)
-      if (li === 0 && k === l.boardIdx) text = `${l.trip.line}${c.track ? ` from ${trackLong(c.track, l.trip.mode)}` : ''}${l.trip.realtime ? '' : ' · timetable only'}`
-      if (k === l.exitIdx && next) text = `Change to ${[next.trip.line, trackLong(next.trip.calls[next.boardIdx].track, next.trip.mode)].filter(Boolean).join(' · ')}`
-      const isNow = !(access && r.walkMin) && li === cur && passed === k
-      items.push(logItem(hhmm(when), c.stop.name, text + late, isNow, mode))
-    }
-  })
+  const v = state.view ?? rideState(r, t)
+  const p = v.phase
+  const progress = progressOf(r, v, t)
+  const cur = progress.leg
+  const rc = p.k === 'arrived' ? receiptOf(r) : null
   return `<main>
     ${appHeader({
       title: r.dest, dark: true,
-      meta: rc ? 'You have arrived. This is all the glasses asked of you.' : access ? `${r.walkMin ? `Walk to ${first.trip.calls[first.boardIdx].stop.name}. ` : ''}The glasses show when the ${first.trip.line} leaves.` : 'Put your phone away. The glasses will tell you.',
-      scores: rc
-        ? [{ label: 'Hints', value: String(rc.hints.length) }, { label: 'Inputs', value: String(rc.inputs) }, { label: 'Ride', value: String(rc.min), unit: 'min' }]
-        : [{ label: 'To go', value: String(rem), unit: rem === 1 ? 'stop' : 'stops' }, { label: 'Arrives', value: hhmm(exitTime(last)) }, { label: 'Changes', value: String(r.legs.length - 1) }],
+      meta: rc ? 'You have arrived. This is all the glasses asked of you.' : undefined,
+      live: liveBlock(liveText(r, p, progress, t, isReplanning(), v.soon), routeLine(r, p, progress), 'leg' in p ? glassesLine(state.glasses.link) : null),
+      scores: rc ? [{ label: 'Hints', value: String(rc.hints.length) }, { label: 'Inputs', value: String(rc.inputs) }, { label: 'Ride', value: String(rc.min), unit: 'min' }] : undefined,
     })}
+    ${p && 'leg' in p ? rideNoticeMessage() : ''}
     ${rc ? receiptGroup('Hints on the glasses', rc, false) : ''}
     ${missedMsg(r, p)}
     ${rc ? '' : changeMsgs(r, cur, t)}
@@ -539,8 +582,8 @@ function rideScreen() {
     ${v?.timetable && !v.stale && !v.byPos ? sec(inlineMsg('offline', 'schedule', 'Timetable only', 'This line sends no live times. The hints follow the timetable and the glasses mark them with “~”. Keep an eye on the stops.')) : ''}
     ${v?.byPos && (v.timetable || v.stale) ? sec(inlineMsg('offline', 'near_me', 'Going by your position', 'There are no live times right now, so near your stop the glasses go by where you are: “Get off now” comes when you are close to it.')) : ''}
     ${v?.stale ? sec(inlineMsg('offline', 'cloud_off', v.noData ? 'No live data' : 'No signal', v.noData ? 'No update for 5 minutes. Please check the times yourself.' : 'The glasses keep going from the last known times and mark them with “~”.')) : ''}
-    ${sec(`<section class="sp-log" aria-label="Ride"><header class="sp-list__head"><h2 class="sp-list__title">Ride</h2><span class="sp-list__meta">${esc(r.legs.map(l => l.trip.line).join(' → '))}</span></header><ol class="sp-log__list">${items.join('')}</ol></section>`)}
-    ${rc || !v ? '' : sec(`<p class="fine live">${ic('sync', 16)}${esc(liveLine(r, cur))}</p>`)}
+    ${sec(timeline(r, progress, p.k === 'access'))}
+    ${rc || !v ? '' : sec(`<p class="fine live">${ic('sync', 16)}${esc(updatedLine(r, cur))}</p>`)}
     ${sec(button({ label: 'End ride', icon: 'close', on: act('endRide'), block: true, large: true }))}
   </main>`
 }
@@ -572,12 +615,6 @@ function changeMsgs(r: NonNullable<typeof state.ride>, cur: number, t: number) {
   return out.join('')
 }
 
-/** Where the live times come from, for the rider who wonders (F-34). */
-function liveLine(r: NonNullable<typeof state.ride>, cur: number) {
-  const at = hhmm(r.fetchedAt[cur] ?? r.startedAt)
-  return wholeRouteLive(r, cur) ? `Live for the whole route · updated ${at}` : `Live per trip · updated ${at}`
-}
-
 /**
  * The receipt of a ride (A-01, A-03): every hint the glasses showed, with its time. On the
  * start screen (`summary`) a first row gives the three numbers.
@@ -587,19 +624,6 @@ function receiptGroup(title: string, rc: Receipt, summary: boolean) {
   const head = summary ? row({ icon: 'visibility', title: receiptLine(rc), meta: 'What the glasses asked of you' }) : ''
   const none = rc.hints.length ? '' : row({ icon: 'info', title: 'No hint was shown', meta: 'The app was not running when they were due.' })
   return group(title, summary ? `${rc.dest} · ${hhmm(rc.start)}–${hhmm(rc.end)}` : `${hhmm(rc.start)}–${hhmm(rc.end)}`, head + hints + none)
-}
-
-/**
- * Settings for every ride (F-28, F-36): planning for a wheelchair, and a tone with "Get off"
- * (experimental: whether it plays with the phone locked depends on the phone, hence the test).
- */
-function settingsSection() {
-  const t = ui.alertTest
-  const note = t === 'waiting' ? 'Lock the phone now. Three beeps should come in 10 s.' : t ? `Last test: ${t}` : 'Lock the phone after the tap. Three beeps = it works.'
-  return `<section class="sp-list" aria-label="Your ride"><header class="sp-list__head"><h2 class="sp-list__title">Your ride</h2><span class="sp-list__meta">on this phone only</span></header></section>
-      ${sec(sw('Wheelchair', 'Step-free routes and lifts.', state.wheelchair, 'wheelchair'))}
-      ${sec(sw('Tone', 'Beeps with “Get off”. Experimental.', state.alert.tone, 'alertTone'))}
-      ${sec(button({ label: t === 'waiting' ? 'Testing…' : 'Test tone in 10 s', icon: 'schedule', on: act('alertTest'), block: true }) + `<p class="fine" role="status" style="margin-top:8px">${esc(note)}</p>`)}`
 }
 
 /** F-26: a missed connection, and the next one when it was found. */
@@ -614,15 +638,38 @@ function missedMsg(r: NonNullable<typeof state.ride>, p: Phase | undefined) {
   return sec(inlineMsg('warning', 'sync', 'Change missed · new connection', `Take the ${l.trip.line} at ${hhmm(boardTime(l))} from ${b.stop.name}${b.track ? `, ${trackLong(b.track, l.trip.mode)}` : ''}.`))
 }
 
-/** Index of the last call the vehicle has left (or the boarding stop before departure). */
-function lastPassed(l: RideLeg, t: number) {
-  let k = l.boardIdx
-  for (let j = l.boardIdx; j <= l.exitIdx; j++) if (((j === l.exitIdx ? l.trip.calls[j].arr : l.trip.calls[j].dep) ?? 0) <= t) k = j
-  return k
+function timeline(r: Ride, progress: Progress, access: boolean) {
+  const items: string[] = []
+  const first = r.legs[0]
+  if (r.walkMin) {
+    items.push(logItem(r.startedAt, 'Where you started', `Walk ${r.walkMin} min to ${first.trip.calls[first.boardIdx].stop.name}`, access ? 'here' : 'passed', 'walk'))
+  }
+  progress.stops.forEach((s, index) => {
+    const next = index === 0 ? first : s.state === 'exit' ? r.legs[s.leg + 1] : undefined
+    const details: string[] = []
+    if (next) {
+      const track = trackLong(next.trip.calls[next.boardIdx].track, next.trip.mode)
+      details.push(`${index ? 'Change to ' : ''}${next.trip.line}${track ? ` from ${track}` : ''}`)
+      if (!next.trip.realtime) details.push('timetable only')
+    }
+    // The change stop is both an exit and the start of the next leg.
+    const exitHere = s.state === 'exit' && index === progress.stops.length - 1 - progress.toEnd
+    const pastExit = s.state === 'exit' && s.leg < progress.leg && !exitHere
+    items.push(logItem(s.time, s.name, details.join(', '), s.state, next && modeOf(next.trip.mode), exitHere, pastExit, s.lateMin ? { min: s.lateMin, planned: s.planned } : undefined))
+  })
+  return `<section class="sp-log" aria-label="Ride"><header class="sp-list__head"><h2 class="sp-list__title">Ride</h2><span class="sp-list__meta">${esc(r.legs.map(l => l.trip.line).join(' → '))}</span></header><ol class="sp-log__list">${items.join('')}</ol></section>`
 }
 
-const logItem = (time: string, title: string, text: string, now: boolean, mode?: Mode) =>
-  `<li class="sp-log__item${now ? ' is-now' : ''}"><time class="sp-log__time">${esc(time)}</time><span class="sp-log__rail" aria-hidden="true"><i class="sp-log__dot${now ? ' sp-log__dot--now' : ''}"></i></span><div class="sp-log__main"><span class="sp-log__title">${esc(title)}</span>${text ? `<span class="sp-log__meta"><span>${mode ? modeIc(mode, 16) : ''}${esc(text)}</span></span>` : ''}</div></li>`
+/** `late`: the delay in bold warning colour, and the planned time struck through under the new one. */
+function logItem(time: number, title: string, text: string, state: Progress['stops'][number]['state'], mode?: Mode, exitHere = false, pastExit = false, late?: { min: number; planned: number }) {
+  const current = state === 'here' || exitHere
+  return `<li class="sp-log__item is-${state}${pastExit ? ' is-passed' : ''}"${current ? ' aria-current="step"' : ''}>
+    <span class="sp-log__time"><time>${hhmm(time)}</time>${late ? `<s class="sp-log__planned"><span class="sp-vh">planned </span>${hhmm(late.planned)}</s>` : ''}</span>
+    <span class="sp-log__rail" aria-hidden="true"><i class="sp-log__dot"></i></span>
+    <div class="sp-log__main"><span class="sp-log__title">${esc(title)}</span>
+      ${text || late ? `<span class="sp-log__meta">${text ? `<span>${mode ? modeIc(mode, 16) : ''}${esc(text)}</span>` : ''}${late ? `<strong class="sp-log__late">+${late.min} min</strong>` : ''}</span>` : ''}
+    </div></li>`
+}
 
 // ───────── toast and dialog ─────────
 
@@ -712,6 +759,26 @@ async function openDeps(origin: Stop | null) {
   render()
 }
 
+/**
+ * `?demo=1&scr=…`: the automation API cannot tap the phone page, so the demo opens these itself.
+ * `deps` shows the departures nearby, `exit` the stops of the first one with live times, `ride`
+ * starts a ride on it to the second stop.
+ */
+export async function openDemoScreen(name: string | null, timetable = false) {
+  if (name === 'settings') return go('settings')
+  if (name === 'fav') return void (state.favorites[0] && (await openDetail(state.favorites[0].id)))
+  if (name !== 'deps' && name !== 'exit' && name !== 'ride') return
+  await openDeps(null)
+  if (name === 'deps' || !Array.isArray(ui.deps) || !ui.deps.length) return
+  // A line with live times, so the run also shows a delay; one without for "Soon" (C6).
+  const dep = ui.deps.find(d => d.realtime !== timetable) ?? ui.deps[0]
+  const { trip, board } = await loadDepartureTrip(dep)
+  ui.pick = { dep, trip, board }
+  if (name === 'exit') return go('qstop')
+  void startTripRide(trip, board, Math.min(board + 2, trip.calls.length - 1), dep.walkM)
+  ui.scr = 'list'
+}
+
 async function openDetail(id: string) {
   ui.detailId = id
   ui.detailPlan = 'loading'
@@ -753,8 +820,15 @@ function onClick(e: Event) {
     }
     case 'exit': {
       const p = ui.pick!
-      void startTripRide(p.trip, p.board, p.board + 1 + Number(i), 'Quick ride', p.dep.walkM)
-      ui.scr = 'list'
+      if (ui.exitPicked !== null) return
+      // B5: the tapped stop turns orange and stays so until the ride screen takes over.
+      ui.exitPicked = Number(i)
+      render()
+      void Promise.resolve(startTripRide(p.trip, p.board, p.board + 1 + Number(i), p.dep.walkM)).finally(() => {
+        ui.exitPicked = null
+        ui.scr = 'list'
+        render()
+      })
       return
     }
     case 'dest': {
@@ -763,7 +837,15 @@ function onClick(e: Event) {
     }
     case 'startPlan': {
       const p = ui.plan
-      if (p && typeof p === 'object' && p.k === 'ok') void startJourney(p.journeys[0], 'Quick ride')
+      if (p && typeof p === 'object' && p.k === 'ok') void startJourney(p.journeys[0])
+      ui.scr = 'list'
+      return
+    }
+    case 'startFav': {
+      // B9: the same start as on the glasses: the ride keeps the favorite's name and early warning.
+      const f = detailFav()
+      const p = ui.detailPlan
+      if (f && p && typeof p === 'object' && p.k === 'ok') void startJourney(p.journeys[0], f.name, f.early)
       ui.scr = 'list'
       return
     }
@@ -858,22 +940,23 @@ function onClick(e: Event) {
     case 'wheelchair':
       void setWheelchair(!state.wheelchair).then(render)
       return
+    case 'allowTone':
+      void allowTone()
+      return
     case 'alertTone':
-      // The tap that switches the tone on is also what lets this page play sound at all.
-      prime()
       void setAlert({ tone: !state.alert.tone }).then(render)
       return
     case 'alertTest': {
       if (ui.alertTest === 'waiting') return
       // The tap lets the page play sound at all.
-      prime()
+      void prime()
       ui.alertTest = 'waiting'
       render()
       const due = Date.now() + 10_000
       // The tone plays whatever the switch says: the test is there to find out whether it works.
       window.setTimeout(() => {
         const hidden = document.visibilityState !== 'visible'
-        void phoneAlert('alarm', { tone: true }).then(r => {
+        void soundTone('alarm', { tone: true }).then(r => {
           ui.alertTest = testText(r, Date.now() - due, hidden)
           if (!(document.activeElement instanceof HTMLInputElement)) render()
         })

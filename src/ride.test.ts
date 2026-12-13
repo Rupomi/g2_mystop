@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Call, RideLeg, Trip } from './model'
-import { alertMatters, brightNotice, hintKey, legAlerts, markSeen, NOTICE_BRIGHT, noticesOf, skipExit, trackChange } from './ride'
-import { ALARM_HOLD, ALARM_LEAD, completed, END_AFTER, exitAt, heldBack, hintOf, hintText, isReceipt, isRide, mergeTrip, missed, nearRadius, noteHint, notePosition, phaseOf, pollDelay, POS_MAX_AGE, positionLeg, posUsable, receiptLine, receiptOf, replaceFrom, rideState, type Ride } from './ride'
+import { alertMatters, brightNotice, hintKey, legAlerts, markSeen, NOTICE_BRIGHT, noticesOf, progressOf, skipExit, trackChange } from './ride'
+import { ALARM_HOLD, ALARM_LEAD, alarmSince, completed, countsAsInput, END_AFTER, exitAt, heldBack, hintOf, hintText, isReceipt, isRide, mergeTrip, missed, nearRadius, noteHint, notePosition, phaseOf, pollDelay, POS_MAX_AGE, positionLeg, posUsable, receiptLine, receiptOf, replaceFrom, rideState, type Ride } from './ride'
 
 const MIN = 60_000
 const T0 = Date.parse('2026-12-14T07:00:00Z')
@@ -44,6 +44,31 @@ describe('phaseOf', () => {
     expect(phaseOf(r, arr + END_AFTER).k).toBe('ended')
   })
 
+  it('keeps the warning until live departure from the preceding stop, including confirmation', () => {
+    const short = structuredClone(A)
+    const arr = T0 + 15 * MIN
+    short.calls[4].schedDep = arr - 2 * MIN
+    short.calls[4].dep = arr - 40_000
+    const r = ride([leg(short)])
+    expect(phaseOf(r, arr - 45_000).k).toBe('warn')
+    expect(phaseOf(r, arr - 40_000).k).toBe('alarm')
+    r.confirmed.push(0)
+    expect(phaseOf(r, arr - 40_001).k).toBe('warn')
+    expect(phaseOf(r, arr - 40_000).k).toBe('arrived')
+  })
+
+  it('allows at least 20 s on a short hop, but never alarms before boarding', () => {
+    const short = structuredClone(A)
+    const arr = T0 + 15 * MIN
+    short.calls[4].dep = arr - 10_000
+    expect(phaseOf(ride([leg(short)]), arr - 20_001).k).toBe('warn')
+    expect(phaseOf(ride([leg(short)]), arr - 20_000).k).toBe('alarm')
+    const single = ride([leg(short, 4)])
+    expect(phaseOf(single, arr - 10_001).k).toBe('access')
+    expect(completed(single, arr - 10_001)).toBe(false)
+    expect(phaseOf(single, arr - 10_000).k).toBe('alarm')
+  })
+
   it('a confirmed alarm ends at once', () => {
     const arr = T0 + 15 * MIN
     expect(phaseOf(ride([leg(A)], { confirmed: [0] }), arr - 30_000).k).toBe('arrived')
@@ -73,6 +98,54 @@ describe('phaseOf', () => {
   it('flags tight connections under 3 min', () => {
     const C = trip('c', 'U2', ['X0', 'X1'], T0 + 17 * MIN)
     expect(phaseOf(ride([leg(A), leg(C)]), T0 + 15 * MIN + ALARM_HOLD)).toMatchObject({ k: 'transfer', tight: true })
+  })
+})
+
+describe('progressOf', () => {
+  const progress = (r: Ride, t: number) => progressOf(r, rideState(r, t), t)
+
+  it('counts a transfer once and keeps the delay of the arriving leg', () => {
+    const first = structuredClone(A)
+    first.calls[5].schedArr = T0 + 13 * MIN
+    first.calls[4].schedArr = T0 + 13 * MIN - 59_999
+    const second = trip('b', 'U2', ['S5', 'X1', 'X2'], T0 + 19 * MIN)
+    const r = ride([leg(first, 3), leg(second)])
+    const before = progress(r, T0 + 13 * MIN)
+    expect(before).toMatchObject({ leg: 0, toEnd: 3, toExit: 1, exitArrives: T0 + 15 * MIN, arrives: T0 + 23 * MIN })
+    expect(before.stops.map(s => s.name)).toEqual(['S3', 'S4', 'S5', 'X1', 'X2'])
+    expect(before.stops[1].lateMin).toBe(0)
+    expect(before.stops[2]).toMatchObject({ state: 'exit', lateMin: 2, leg: 0 })
+    // The planned time lets the phone show the old time next to the new one.
+    expect(before.stops[2].planned).toBe(T0 + 13 * MIN)
+    expect(before.stops[3].planned).toBe(before.stops[3].time)
+    expect(progress(r, T0 + 17 * MIN)).toMatchObject({ leg: 1, toExit: 2, toEnd: 2 })
+    expect(progress(r, T0 + 21 * MIN).stops[3].state).toBe('here')
+  })
+
+  it('marks the current stop, counts down and follows the position-adjusted arrival through the receipt', () => {
+    const r = ride([leg(A)])
+    const mid = progress(r, T0 + 11 * MIN)
+    expect(mid.stops.map(s => s.state)).toEqual(['passed', 'passed', 'passed', 'here', 'ahead', 'exit'])
+    expect(mid).toMatchObject({ toExit: 2, toEnd: 2 })
+    expect(progress({ ...r, early: true }, T0 + 11 * MIN)).toEqual(mid)
+    expect(progress(r, T0 + 13 * MIN).toExit).toBe(1)
+    const eta = T0 + 16 * MIN
+    r.near = [{ t: eta - MIN, eta }]
+    expect(progress(r, eta - 1)).toMatchObject({ toExit: 1, arrives: eta, exitArrives: eta })
+    expect(progress(r, eta).toExit).toBe(0)
+    expect(progress(r, eta + MIN)).toMatchObject({ toEnd: 0, toExit: 0, arrives: eta })
+  })
+
+  it('before boarding includes only the selected stops and no travelled part on the walk', () => {
+    const r = ride([leg(A, 2, 4)], { walkMin: 2 })
+    expect(progress(r, T0)).toEqual({
+      leg: 0, toExit: 2, toEnd: 2, arrives: T0 + 13 * MIN, exitArrives: T0 + 13 * MIN,
+      stops: [
+        { leg: 0, name: 'S2', state: 'ahead', time: T0 + 9 * MIN, planned: T0 + 9 * MIN, lateMin: 0 },
+        { leg: 0, name: 'S3', state: 'ahead', time: T0 + 11 * MIN, planned: T0 + 11 * MIN, lateMin: 0 },
+        { leg: 0, name: 'S4', state: 'exit', time: T0 + 13 * MIN, planned: T0 + 13 * MIN, lateMin: 0 },
+      ],
+    })
   })
 })
 
@@ -211,7 +284,11 @@ describe('receipt (A-01, A-03)', () => {
    * default on purpose: undefined means "restarted", and a default would turn it into null.
    */
   function run(r: Ride, from: number, to: number, prev: string | null | undefined) {
-    for (let t = from; t <= to; t += 1000) prev = noteHint(r, rideState(r, t), t, prev).key
+    for (let t = from; t <= to; t += 1000) {
+      // The poll keeps the live times fresh; without it the alarm would be "Soon" (C6).
+      r.fetchedAt = r.legs.map(() => t)
+      prev = noteHint(r, rideState(r, t), t, prev).key
+    }
     return prev
   }
 
@@ -226,7 +303,7 @@ describe('receipt (A-01, A-03)', () => {
     expect(r.hints!.map(h => h.k)).toEqual(['warn', 'alarm'])
     expect(r.hints![0]).toMatchObject({ leg: 0, what: 'S5', t: T0 + 13 * MIN })
     const rc = receiptOf(r)
-    expect(rc).toMatchObject({ dest: 'Work', min: 10, inputs: 0 })
+    expect(rc).toMatchObject({ dest: 'Work', min: 10, inputs: 0, stop: 'S5', lines: ['10'] })
     expect(receiptLine(rc)).toBe('2 hints · 0 inputs · 10 min')
     expect(rc.hints.map(hintText)).toEqual(['Get off next · S5', 'Get off now · S5'])
   })
@@ -348,6 +425,9 @@ describe('position cross-check (D-08)', () => {
     expect(r.pos!.d).toBeCloseTo(1500, -1) // 2.5 stops of 600 m
     expect(heldBack(r, 0, t)).toBe(2)
     expect(phaseOf(r, t)).toMatchObject({ k: 'ride', remaining: 3 })
+    const progress = progressOf(r, rideState(r, t), t)
+    expect(progress).toMatchObject({ toExit: 3, toEnd: 3, exitArrives: t + 70_000 })
+    expect(progress.stops[2]).toMatchObject({ name: 'P2', state: 'here' })
     expect(phaseOf(r, t + POS_MAX_AGE - 1).k).toBe('ride')
     expect(heldBack(r, 0, t + POS_MAX_AGE + 1)).toBeNull()
     expect(phaseOf(r, t + POS_MAX_AGE + 1).k).toBe('alarm')
@@ -364,20 +444,31 @@ describe('position cross-check (D-08)', () => {
     expect(phaseOf(old, arr - 30 * SEC).k).toBe('ride')
   })
 
-  it('close to the exit stop the alarm comes whatever the times say', () => {
+  it('a short GPS estimate cannot turn a normal hop into a short one before departure', () => {
+    const r = ride([leg(G)])
+    const t = T0 + 12 * MIN
+    notePosition(r, t, at(4.6)) // ETA in 48 s, previous departure in 60 s
+    expect(exitAt(r, 0)).toBe(arr)
+    expect(phaseOf(r, t + 59 * SEC).k).toBe('warn')
+    expect(phaseOf(r, t + 60 * SEC).k).toBe('alarm')
+  })
+
+  it('remembers proximity before departure but waits to alarm until the previous stop is left', () => {
     const r = ride([leg({ ...G, realtime: true })], { fetchedAt: [T0 + 11 * MIN] })
-    const t = T0 + 12 * MIN // by the times: two stops and three minutes to go
+    const t = T0 + 13 * MIN - 10 * SEC
     expect(phaseOf(r, t)).toMatchObject({ k: 'ride', remaining: 2 })
     expect(notePosition(r, t, at(4.6))).toBe(true) // 240 m before the stop
-    expect(phaseOf(r, t)).toMatchObject({ k: 'alarm', exit: 'P5' })
+    expect(phaseOf(r, t)).toMatchObject({ k: 'warn', exit: 'P5' })
+    expect(completed(r, t)).toBe(false)
+    expect(phaseOf(r, t + 10 * SEC).k).toBe('alarm')
     expect(notePosition(r, t + 10 * SEC, at(4.9))).toBe(false) // seen once is enough
     const eta = r.near![0]!.eta // 240 m at 5 m/s: 48 s
     expect(r.near![0]!.t).toBe(t)
     expect(Math.abs(eta - (t + 48 * SEC))).toBeLessThan(SEC)
     expect(phaseOf(r, eta + ALARM_HOLD - 1).k).toBe('alarm')
     expect(phaseOf(r, eta + ALARM_HOLD).k).toBe('arrived')
-    expect(phaseOf({ ...r, confirmed: [0] }, t + SEC).k).toBe('arrived') // a press ends it at once
-    expect(completed(r, t)).toBe(true)
+    expect(phaseOf({ ...r, confirmed: [0] }, t + 11 * SEC).k).toBe('arrived')
+    expect(completed(r, t + 10 * SEC)).toBe(true)
     expect(receiptOf(r).end).toBe(eta)
   })
 
@@ -479,5 +570,54 @@ describe('notices (F-29)', () => {
     c.cancelled = true
     c.calls[5].cancelled = true
     expect(skipExit(ride([leg(c)]))).toBe(false)
+  })
+})
+
+describe('an alarm on the timetable alone (C6) and since when it stands (A2)', () => {
+  const arr = T0 + 15 * MIN
+  const from = arr - ALARM_LEAD
+  const fresh = (extra: Partial<Ride> = {}) => ride([leg(structuredClone(A))], { fetchedAt: [from - 30_000], ...extra })
+
+  it('is a hard alarm with live times, from 45 s before arrival', () => {
+    const r = fresh()
+    expect(rideState(r, from).soon).toBe(false)
+    expect(alarmSince(r, 0)).toBe(from)
+    expect(hintOf(r, rideState(r, from))).toEqual({ k: 'alarm', leg: 0, what: 'S5' })
+  })
+
+  it('says soon without live times, and only during the alarm', () => {
+    const r = fresh()
+    r.legs[0].trip.realtime = false
+    expect(rideState(r, from - 1).soon).toBe(false)
+    expect(rideState(r, from).soon).toBe(true)
+    expect(hintOf(r, rideState(r, from))).toEqual({ k: 'soon', leg: 0, what: 'S5' })
+    expect(hintText({ k: 'soon', leg: 0, t: from, what: 'S5' })).toBe('Soon: S5')
+  })
+
+  it('says soon when the data was older than 90 s as the alarm began, not when it ages during it', () => {
+    expect(rideState(fresh({ fetchedAt: [from - 91_000] }), from).soon).toBe(true)
+    const r = fresh({ fetchedAt: [from - 80_000] })
+    expect(rideState(r, from + 30_000)).toMatchObject({ stale: true, soon: false })
+  })
+
+  it('turns hard once the position is close, and counts from then', () => {
+    const r = fresh()
+    r.legs[0].trip.realtime = false
+    let key = noteHint(r, rideState(r, from), from, null).key
+    r.near = [{ t: from + 20_000, eta: arr + 10_000 }]
+    const v = rideState(r, from + 20_000)
+    expect(v).toMatchObject({ soon: false, phase: { k: 'alarm' } })
+    expect(alarmSince(r, 0)).toBe(from + 20_000)
+    key = noteHint(r, v, from + 20_000, key).key
+    expect(r.hints!.map(h => h.k)).toEqual(['soon', 'alarm'])
+    expect(key).toBe('alarm:0')
+  })
+
+  it('does not count the confirming press as an input', () => {
+    const alarm = phaseOf(fresh(), from)
+    expect(countsAsInput(alarm, 'tap')).toBe(false)
+    expect(countsAsInput(alarm, 'down')).toBe(true)
+    expect(countsAsInput(phaseOf(fresh(), from - 1), 'tap')).toBe(true)
+    expect(countsAsInput({ k: 'arrived', dest: 'Work' }, 'tap')).toBe(false)
   })
 })

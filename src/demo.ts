@@ -23,6 +23,9 @@ const CANCEL = typeof location !== 'undefined' && new URLSearchParams(location.s
  */
 const DRIFT = typeof location !== 'undefined' && new URLSearchParams(location.search).has('drift')
 
+/** The bus waits at Goetheplatz until 40 s before Steintor. */
+const SHORT = typeof location !== 'undefined' && new URLSearchParams(location.search).has('short')
+
 /** `?demo=1&skip=1`: Line 6 does not stop at Messe/Ost with the first live update, so the ride ends one stop earlier (F-29). */
 const SKIP = typeof location !== 'undefined' && new URLSearchParams(location.search).has('skip')
 
@@ -147,6 +150,12 @@ function build(id: string): Trip {
     if (six && name === 'Kröpcke') c.alerts = [LIFT_ALERT]
     return c
   })
+  if (SHORT && r.net.mode === 'BUS' && bay === '1') {
+    const prev = calls.findIndex(c => c.stop.name === 'Goetheplatz')
+    const exit = calls[prev + 1]
+    calls[prev].dep = exit.arr! - 40_000
+    calls[prev].schedDep = exit.schedArr! - 40_000
+  }
   const lastCall = calls[calls.length - 1]
   if (SKIP && six && now() > onRoad && lastCall.stop.name.startsWith('Messe')) lastCall.cancelled = true
   const last = r.net.stations[r.idx[r.idx.length - 1]]

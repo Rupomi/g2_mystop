@@ -1,12 +1,13 @@
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
-import { ALARM_REPEAT, ALERT_OFF, phoneAlert, type AlertKind, type AlertSettings } from './alert'
-import { now, realDelay } from './clock'
+import { ALARM_REPEAT, ALERT_OFF, linkOf, phoneAlert, prime, toneNotice, toneSupported, type AlertKind, type AlertSettings, type LinkState, type ToneResult } from './alert'
+import { band } from './band'
+import { clockRate, now, realDelay } from './clock'
 import { exitDialog, HI, LO, MENU, MID, show, type GlassView, type Gesture } from './glasses'
 import { freshFix, lastFixAge, locationDenied, locationJustFailed, MAX_AGE, requestFix, waitForFix } from './location'
 import { boardTime, exitTime, leadWalkMin, rideLegs, type Departure, type Favorite, type Journey, type LatLon, type Place, type RideLeg, type Stop, type TransitSource, type Trip } from './model'
 import {
-  activeLeg, brightNotice, completed, exitAt, expired, ITIN_MAX_ERR, legAlerts, markSeen, MAX_REPLANS, mergeTrip, missed, MISSED_GAP, noteHint, noticesOf, notePosition, pollDelay,
-  POS_EVERY, positionLeg, receiptLine, receiptOf, replaceFrom, rideState, skipExit, TIGHT, trackChange, type Notice, type Phase, type Receipt, type Ride, type RideView,
+  activeLeg, brightNotice, completed, countsAsInput, exitAt, expired, ITIN_MAX_ERR, legAlerts, markSeen, MAX_REPLANS, mergeTrip, missed, MISSED_GAP, noteHint, noticesOf, notePosition, pollDelay,
+  POS_EVERY, positionLeg, receiptLine, receiptOf, replaceFrom, rideState, skipExit, TIGHT, type Notice, type Phase, type Receipt, type Ride, type RideView,
 } from './ride'
 import * as store from './store'
 import { columns, fit, hhmm, line, minsUntil, named, currentCity, setCity, shortStop, track, wrap } from './text'
@@ -51,13 +52,25 @@ export const state = {
   lastReceipt: null as Receipt | null,
   /** F-28: the phone beeps with "get off next" and "get off now" (off by default). */
   alert: ALERT_OFF as AlertSettings,
+  // Web Audio permissions belong to this WebView session only.
+  lastTone: undefined as ToneResult | undefined,
   /** F-36: plan walks and changes for a wheelchair, mark rides without room for one. */
   wheelchair: false,
+  /** B3: whether the glasses are connected, as the host last said, and since when. */
+  glasses: { link: 'unknown', since: 0 } as LinkState,
 }
 
 const listeners = new Set<() => void>()
 export const subscribe = (fn: () => void) => listeners.add(fn)
 const changed = () => listeners.forEach(fn => fn())
+
+/** B3: the host reports the connection to the glasses. `since` backdates it (demo). */
+export function onGlassesStatus(connectType: string | undefined, since = Date.now()) {
+  const link = linkOf(connectType, state.glasses.link)
+  if (link === state.glasses.link) return
+  state.glasses = { link, since }
+  changed()
+}
 
 export async function boot(source: TransitSource, bridge: EvenAppBridge | null) {
   state.source = source
@@ -66,6 +79,7 @@ export async function boot(source: TransitSource, bridge: EvenAppBridge | null) 
   state.lastStop = await store.loadLastStop()
   state.lastReceipt = await store.loadReceipt()
   state.alert = await store.loadAlertSettings()
+  if (!toneSupported()) state.lastTone = 'unsupported'
   state.wheelchair = await store.loadWheelchair()
   setCity(state.lastStop?.city ?? state.favorites[0]?.dest.city)
   const ride = await store.loadRide()
@@ -135,12 +149,8 @@ async function loadNearby(fix: LatLon) {
 
 // ───────── glasses rendering ─────────
 
-/** U-04: the alarm frame changes once a second, by the clock and not by how often `tick` runs. */
-const pulse = () => Math.floor(Date.now() / 1000) % 2 === 0
-
 // D-08: over the last two stops of a leg the position is checked against the exit stop, on
-// the device. Close to it "get off now" comes whatever the timetable says; with uncertain
-// times and still far away it waits. The position itself is neither stored nor sent.
+// the device. The departure and arrival times still bound the alarm (see ride.ts).
 let posAskedAt = 0
 
 // F-35: on the walk to the first stop the position is checked every 10 s too, to show the
@@ -172,11 +182,25 @@ let buzzedAt = 0
 function alertOnPhone(kind: AlertKind) {
   if (!state.alert.tone) return
   buzzedAt = Date.now()
-  void phoneAlert(kind, state.alert)
+  void soundTone(kind, state.alert)
+}
+
+export async function soundTone(kind: AlertKind, settings: AlertSettings) {
+  const result = await phoneAlert(kind, settings)
+  state.lastTone = result
+  changed()
+  return result
+}
+
+/** Run synchronously from the phone tap so Web Audio receives the gesture. */
+export async function allowTone() {
+  state.lastTone = await prime()
+  changed()
 }
 
 export async function setAlert(patch: Partial<AlertSettings>) {
   state.alert = { ...state.alert, ...patch }
+  if (patch.tone) void allowTone()
   await store.saveAlertSettings(state.alert)
   tick()
 }
@@ -201,7 +225,10 @@ function tick() {
   const t = now()
   if (state.ride) {
     checkPosition(state.ride, t)
+    const before = state.view?.phase.k
     state.view = rideState(state.ride, t)
+    // Under the dev server each phase is logged once, so a scripted simulator run can wait for it.
+    if (import.meta.env.DEV && state.view.phase.k !== before) console.info(`My Stop: phase ${state.view.phase.k}`)
     if (state.view.phase.k === 'ended') {
       console.info('My Stop: ride over (F-30)')
       void endRide()
@@ -306,9 +333,6 @@ function render(t: number): GlassView {
 }
 
 /** D-07: what the second line says when the times cannot be trusted. */
-const NO_DATA = 'No live data – check yourself'
-const CANCELLED = 'Cancelled – check yourself'
-
 /** First stop of the details page: pages of three, the last one always full. */
 const detailsOff = (off: number, n: number) => Math.max(0, Math.min(off, n - 3))
 
@@ -321,7 +345,6 @@ function renderRide(t: number, sc: RideScreen): GlassView {
   const p = v.phase
   // U-07: "~" for times that are old or come from the timetable alone.
   const tilde = v.stale || v.timetable ? '~ ' : ''
-  const trouble = v.cancelled ? CANCELLED : v.noData ? NO_DATA : ''
   // F-29: an alert being read, then a bright notice, come before the usual view of the phase.
   if (sc.read !== undefined) {
     const n = notices.find(x => x.key === sc.readKey)
@@ -343,33 +366,16 @@ function renderRide(t: number, sc: RideScreen): GlassView {
       return view([named(`${tilde}From `, shortStop(p.stop), ` · ${hhmm(p.time)}`), line(p.line, track(p.track, leg.trip.mode)), quiet && fit(quiet)], LO)
     }
     case 'ride':
-    case 'early': {
-      if (sc.details && p.next.length) {
-        // Details: three stops with arrival time (press hides them, swipe pages).
+    case 'early':
+    case 'warn':
+    case 'alarm': {
+      if (sc.details && 'next' in p && p.next.length) {
         const off = detailsOff(sc.off, p.next.length)
         return view(p.next.slice(off, off + 3).map(c => columns(tilde + shortStop(c.stop.name), hhmm(c.arr ?? c.dep ?? 0))), MID)
       }
-      if (p.k === 'early') return view([`${tilde}2 stops to go`, trouble ? fit(trouble) : named('Then off at ', shortStop(p.exit))], MID)
-      return view([named(`${tilde}${stops(p.remaining)} · `, shortStop(p.exit)), (trouble || quiet) && fit(trouble || quiet)], LO)
+      const b = band(r, v, t, { notice: quiet, tone: toneNotice(state.alert, state.lastTone) === 'ok', rate: clockRate() })
+      return view(b.lines, { lo: LO, mid: MID, hi: HI }[b.bright], b.frame)
     }
-    case 'warn': {
-      const next = r.legs[p.leg + 1]
-      // F-29: the connection's own delay and platform change, known before getting off.
-      let then = ''
-      if (next && missed(r, p.leg + 1)) then = ` · ${next.trip.line} missed`
-      else if (next) {
-        const nb = next.trip.calls[next.boardIdx]
-        const late = nb.dep && nb.schedDep ? Math.round((nb.dep - nb.schedDep) / 60_000) : 0
-        const tc = trackChange(next)
-        const plat = tc ? ` ${track(tc.now, next.trip.mode)}` : ''
-        then = late >= 2 || tc ? ` · ${next.trip.line}${plat}${late >= 2 ? ` +${late} min` : ''}` : ` · then ${next.trip.line}`
-      }
-      // D-08: while the position holds the alarm back, the planned arrival is past and no better one is known.
-      const late = v.byPos && !r.near?.[p.leg] && p.time - exitTime(r.legs[p.leg]) >= 60_000
-      return view([named(`${tilde}Get off next: `, shortStop(p.exit)), fit(trouble || `${late ? 'Running late' : `Arrives ${hhmm(p.time)}`}${then}`)], HI, 1)
-    }
-    case 'alarm':
-      return view([`${tilde}Get off now`, fit(shortStop(p.exit))], HI, pulse() ? 3 : 1)
     case 'transfer': {
       const leg = r.legs[p.leg]
       if (v.cancelled) return view([line(p.line, hhmm(p.time), 'cancelled'), fit('Check the departures yourself')], HI, 1)
@@ -484,7 +490,7 @@ export function onGesture(g: Gesture) {
       else if (step) sc.idx = Math.min(sc.deps.length - 1, sc.idx + step)
       break
     case 'exit':
-      if (g === 'tap') void startTripRide(sc.trip, sc.board, sc.idx, 'Quick ride')
+      if (g === 'tap') void startTripRide(sc.trip, sc.board, sc.idx, sc.dep.walkM)
       else if (step < 0 && sc.idx === sc.board + 1) void quickRide(sc.origin)
       else if (step) sc.idx = Math.max(sc.board + 1, Math.min(sc.trip.calls.length - 1, sc.idx + step))
       break
@@ -501,7 +507,7 @@ export function onGesture(g: Gesture) {
       const p = state.view?.phase
       const r = state.ride
       // A-01: every press or swipe before arrival counts for the receipt (saved with the next update).
-      if (r && p && p.k !== 'arrived') r.inputs = (r.inputs ?? 0) + 1
+      if (r && p && countsAsInput(p, g)) r.inputs = (r.inputs ?? 0) + 1
       if (g === 'long') state.screen = { s: 'confirmEnd' }
       else if (sc.read !== undefined) {
         // F-29: reading an alert: swipe pages (the view keeps the page in range), press closes.
@@ -722,14 +728,16 @@ async function favoriteRide(fav: Favorite) {
 
 // ───────── running a ride ─────────
 
-async function begin(legs: RideLeg[], title: string, opts: { early?: boolean; walkMin?: number; walks?: (Move[] | null)[]; itin?: string } = {}) {
+async function begin(legs: RideLeg[], title: string | undefined, opts: { early?: boolean; walkMin?: number; walks?: (Move[] | null)[]; itin?: string } = {}) {
   const t = now()
+  const last = legs[legs.length - 1]
+  const dest = title ?? last.trip.calls[last.exitIdx].stop.name
   errors = 0
   shownHint = null
   walkPos = null
   alt = null // F-08: the chosen start was for this ride
   state.ride = {
-    legs, dest: title, startedAt: t, fetchedAt: legs.map(() => t), confirmed: [], early: opts.early, walkMin: opts.walkMin,
+    legs, dest, startedAt: t, fetchedAt: legs.map(() => t), confirmed: [], early: opts.early, walkMin: opts.walkMin,
     walks: opts.walks?.some(Boolean) ? opts.walks : undefined,
     itin: opts.itin ? { id: opts.itin, from: 0 } : undefined,
     wheelchair: state.wheelchair || undefined,
@@ -742,12 +750,12 @@ async function begin(legs: RideLeg[], title: string, opts: { early?: boolean; wa
   tick()
 }
 
-export function startJourney(j: Journey, title: string, early?: boolean) {
+export function startJourney(j: Journey, title?: string, early?: boolean) {
   return begin(rideLegs(j), title, { early, walkMin: leadWalkMin(j), walks: walksOf(j), itin: j.id })
 }
 
-export function startTripRide(trip: Trip, board: number, exit: number, title: string, walkM?: number) {
-  return begin([{ kind: 'ride', trip, boardIdx: board, exitIdx: exit }], title, { walkMin: walkM ? walkMin(walkM) : 0 })
+export function startTripRide(trip: Trip, board: number, exit: number, walkM?: number) {
+  return begin([{ kind: 'ride', trip, boardIdx: board, exitIdx: exit }], undefined, { walkMin: walkM ? walkMin(walkM) : 0 })
 }
 
 async function confirmAlarm(leg: number) {

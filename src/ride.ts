@@ -49,7 +49,7 @@ export interface Ride {
 }
 
 export interface Near {
-  /** When the position was first seen close to the exit stop: the alarm starts here. */
+  /** When the position was first seen close to the exit stop. */
   t: number
   /** Arrival estimated from it: the distance left at the planned speed into the stop. */
   eta: number
@@ -64,9 +64,9 @@ export interface PosCheck {
   hold: boolean
 }
 
-export type HintKind = 'early' | 'warn' | 'alarm' | 'transfer' | 'missed' | 'cancelled' | 'track' | 'alert' | 'skipped'
+export type HintKind = 'early' | 'warn' | 'soon' | 'alarm' | 'transfer' | 'missed' | 'cancelled' | 'track' | 'alert' | 'skipped'
 
-/** One hint as it was shown. `what` is the stop (early, warn, alarm) or the line it was about. */
+/** One hint as it was shown. `what` is the stop (early, warn, soon, alarm) or the line it was about. */
 export interface Hint {
   k: HintKind
   leg: number
@@ -75,6 +75,7 @@ export interface Hint {
 }
 
 export const ALARM_LEAD = 45_000 // F-22: alarm at actual arrival − 45 s
+export const MIN_ALARM_LEAD = 20_000 // C1: leave time to react even on a short hop
 export const ALARM_HOLD = 60_000 // F-22: alarm holds until 60 s after arrival
 export const END_AFTER = 120_000 // F-30: ride ends 2 min after arrival
 export const TRANSFER_BRIGHT = 90_000 // transfer card stays bright this long, then dims
@@ -124,6 +125,8 @@ export interface RideView {
   cancelled: boolean
   /** D-08: the rider's position steers this leg's alarm right now (held back, or set off close to the stop). */
   byPos: boolean
+  /** C6: the alarm is up on the timetable alone, so the glasses say "Soon" and not "Get off now". */
+  soon: boolean
 }
 
 const callDep = (c: Call) => c.dep ?? c.arr ?? 0
@@ -131,7 +134,7 @@ const callArr = (c: Call) => c.arr ?? c.dep ?? 0
 
 // ───────── position cross-check (D-08) ─────────
 // Over the last two stops of a leg the app compares the rider's position with the exit stop.
-// Close to it, "get off now" comes whatever the timetable says. With uncertain times (no
+// Close to it, "get off now" still waits for the preceding departure. With uncertain times (no
 // live data, or data older than 90 s) and a position that is not close yet, the alarm waits
 // and the stop count is held back, so a late vehicle does not set it off minutes early.
 // Without a position for 25 s the timetable alone counts again.
@@ -172,15 +175,27 @@ export function posUsable(l: RideLeg): boolean {
 export function exitAt(r: Ride, i: number, wait = POS_MAX_AGE): number {
   const tt = exitTime(r.legs[i])
   const near = r.near?.[i]
-  if (near) return near.eta
+  if (near) {
+    // A fix while still at the preceding stop can predict arrival before departure.
+    // Only the stop times can establish that the last hop really takes under 20 s.
+    const departure = previousDeparture(r.legs[i])
+    return near.t < departure && near.eta < departure + MIN_ALARM_LEAD ? tt : near.eta
+  }
   const p = r.pos
   return p && p.leg === i && p.hold ? Math.max(tt, p.t + wait + ALARM_LEAD) : tt
 }
 
-/** When "get off now" starts on leg `i`: 45 s before getting off, or at once when the position says "close" (D-08). */
+const previousDeparture = (l: RideLeg) => callDep(l.trip.calls[l.exitIdx - 1])
+
+/** The original trigger now starts the warning if the previous stop hasn't been left. */
+function alarmTrigger(r: Ride, i: number): number {
+  return Math.min(r.near?.[i]?.t ?? Infinity, exitAt(r, i) - ALARM_LEAD)
+}
+
 function alarmFrom(r: Ride, i: number): number {
-  const near = r.near?.[i]
-  return Math.min(near ? near.t : Infinity, exitAt(r, i) - ALARM_LEAD)
+  const leg = r.legs[i]
+  const gate = Math.min(previousDeparture(leg), exitAt(r, i) - MIN_ALARM_LEAD)
+  return Math.max(boardTime(leg), alarmTrigger(r, i), gate)
 }
 
 /** Index of the last call of the leg the vehicle has left, by the times alone. */
@@ -230,8 +245,7 @@ export function notePosition(r: Ride, now: number, at: LatLon): boolean {
   if (d <= nearRadius(leg)) {
     r.pos = { leg: i, d, t: now, hold: false }
     if (seen) return false
-    // The alarm starts now; it lasts until the vehicle is due at the stop at its planned
-    // speed (15 s to 3 min from here; 45 s when the speed is unknown) plus the usual 60 s.
+    // Estimate the arrival at the planned speed (15 s to 3 min, 45 s if unknown).
     const v = speedIn(leg)
     const left = v > 0 ? Math.min(180_000, Math.max(15_000, (d / v) * 1000)) : ALARM_LEAD
     const near = Array.from({ length: r.legs.length }, (_, k) => r.near?.[k] ?? null)
@@ -242,6 +256,21 @@ export function notePosition(r: Ride, now: number, at: LatLon): boolean {
   const uncertain = !leg.trip.realtime || now - (r.fetchedAt[i] ?? r.startedAt) > STALE_AFTER
   r.pos = { leg: i, d, t: now, hold: uncertain && !seen && now <= exitTime(leg) + POS_HOLD_MAX }
   return r.pos.hold
+}
+
+/**
+ * C6: whether the alarm of leg `i` rests on the timetable alone: the trip has no live times, or
+ * had none for 90 s when the alarm began, and no position was seen close to the exit stop.
+ * Judged at the start of the alarm, so data that goes stale during it does not take "now" back.
+ */
+function alarmUnconfirmed(r: Ride, i: number): boolean {
+  if (r.near?.[i]) return false
+  return !r.legs[i].trip.realtime || alarmFrom(r, i) - (r.fetchedAt[i] ?? r.startedAt) > STALE_AFTER
+}
+
+/** A2: since when "Get off now" stands for leg `i`: the start of the alarm, or the position that confirmed it. */
+export function alarmSince(r: Ride, i: number): number {
+  return Math.max(alarmFrom(r, i), r.near?.[i]?.t ?? 0)
 }
 
 /** When the alarm of leg `i` is over: confirmed, or 60 s after arrival. */
@@ -262,7 +291,63 @@ export function rideState(r: Ride, now: number): RideView {
     noData: live && age > NO_DATA_AFTER,
     cancelled: !!l && phase.k !== 'missed' && legCancelled(l),
     byPos: live && (!!r.near?.[leg] || (!!r.pos && r.pos.leg === leg && r.pos.hold && now - r.pos.t <= POS_MAX_AGE)),
+    soon: phase.k === 'alarm' && alarmUnconfirmed(r, phase.leg),
   }
+}
+
+export interface Progress {
+  leg: number
+  stops: {
+    name: string
+    time: number
+    /** The time in the timetable; equals `time` when the source gives none. */
+    planned: number
+    lateMin: number
+    state: 'passed' | 'here' | 'ahead' | 'exit'
+    leg: number
+  }[]
+  toExit: number
+  toEnd: number
+  arrives: number
+  exitArrives: number
+}
+
+/** Use the phase shown on the glasses, including any position hold, for both counts. */
+export function progressOf(r: Ride, view: RideView, now: number): Progress {
+  const leg = activeLeg(view, r)
+  const current = r.legs[leg]
+  const exitArrives = exitAt(r, leg)
+  const p = view.phase
+  let toExit: number
+  switch (p.k) {
+    case 'ride': toExit = p.remaining; break
+    case 'early': toExit = 2; break
+    case 'warn': toExit = 1; break
+    case 'alarm': toExit = now < exitArrives ? 1 : 0; break
+    case 'arrived':
+    case 'ended': toExit = 0; break
+    default: toExit = current.exitIdx - current.boardIdx
+  }
+  const here = current.exitIdx - toExit
+  const walking = p.k === 'access' && !!r.walkMin
+  const stops: Progress['stops'] = []
+  let toEnd = toExit
+  for (const [i, l] of r.legs.entries()) {
+    if (i > leg) toEnd += l.exitIdx - l.boardIdx
+    // The change is already listed as the preceding leg's exit.
+    for (let k = l.boardIdx + (i ? 1 : 0); k <= l.exitIdx; k++) {
+      const call = l.trip.calls[k]
+      const state = k === l.exitIdx ? 'exit'
+        : i < leg || (i === leg && k < here) ? 'passed'
+        : i === leg && k === here && !walking ? 'here' : 'ahead'
+      const time = callArr(call)
+      const scheduled = call.arr == null ? call.schedDep : call.schedArr
+      const delay = time - (scheduled ?? time)
+      const lateMin = delay >= 60_000 ? Math.round(delay / 60_000) : 0
+      stops.push({ leg: i, name: call.stop.name, time, planned: scheduled ?? time, lateMin, state })
+    }
+  }
+  return { leg, stops, toExit, toEnd, arrives: exitAt(r, r.legs.length - 1), exitArrives }
 }
 
 /** D-07: the trip does not run, or skips the stop where the rider boards or gets off. */
@@ -318,7 +403,7 @@ export function phaseOf(r: Ride, now: number): Phase {
     // Last call the vehicle has left (between boarding and exit), held back by the position (D-08).
     const last = heldBack(r, i, now) ?? leftIdx(leg, now)
     const remaining = leg.exitIdx - last
-    if (remaining <= 1) return { k: 'warn', leg: i, exit: exitName, time: arr }
+    if (remaining <= 1 || now >= alarmTrigger(r, i)) return { k: 'warn', leg: i, exit: exitName, time: arr }
     if (remaining === 2 && r.early) return { k: 'early', leg: i, exit: exitName, next: calls.slice(last + 1, leg.exitIdx + 1) }
     return { k: 'ride', leg: i, remaining, exit: exitName, next: calls.slice(last + 1, leg.exitIdx + 1) }
   }
@@ -400,8 +485,9 @@ export function hintOf(r: Ride, v: RideView, n?: Notice | null): Omit<Hint, 't'>
   switch (p.k) {
     case 'early':
     case 'warn':
-    case 'alarm':
       return { k: p.k, leg: p.leg, what: p.exit }
+    case 'alarm':
+      return { k: v.soon ? 'soon' : 'alarm', leg: p.leg, what: p.exit }
     case 'missed':
       return { k: 'missed', leg: p.leg, what: p.line }
     case 'access':
@@ -433,6 +519,14 @@ export function noteHint(r: Ride, v: RideView, t: number, prev: string | null | 
   return { key, added: true }
 }
 
+/**
+ * A-01: whether a gesture on the glasses during a ride counts as an input for the receipt.
+ * The press that confirms the alarm is what the app asks for, so it does not (A4).
+ */
+export function countsAsInput(p: Phase, gesture: 'tap' | 'up' | 'down' | 'long'): boolean {
+  return p.k !== 'arrived' && !(p.k === 'alarm' && gesture === 'tap')
+}
+
 export interface Receipt {
   dest: string
   /** Boarding and getting off (epoch ms), and the minutes between them. */
@@ -441,13 +535,18 @@ export interface Receipt {
   min: number
   hints: Hint[]
   inputs: number
+  /** The stop the rider got off at, and the lines ridden in order. Missing in receipts stored before B7. */
+  stop?: string
+  lines?: string[]
 }
 
 export function receiptOf(r: Ride): Receipt {
   const start = boardTime(r.legs[0])
   const end = exitAt(r, r.legs.length - 1)
+  const last = r.legs[r.legs.length - 1]
   return {
     dest: r.dest, start, end,
+    stop: last.trip.calls[last.exitIdx].stop.name, lines: r.legs.map(l => l.trip.line),
     min: Math.max(1, Math.round((end - start) / 60_000)),
     hints: Array.isArray(r.hints) ? r.hints : [],
     inputs: typeof r.inputs === 'number' ? r.inputs : 0,
@@ -464,6 +563,7 @@ export function hintText(h: Hint): string {
   switch (h.k) {
     case 'early': return `2 stops to go · ${h.what}`
     case 'warn': return `Get off next · ${h.what}`
+    case 'soon': return `Soon: ${h.what}`
     case 'alarm': return `Get off now · ${h.what}`
     case 'transfer': return `Change to ${h.what}`
     case 'missed': return `Connection missed · ${h.what}`
