@@ -1,6 +1,7 @@
 import { getTextWidth } from '@evenrealities/pretext'
 import { describe, expect, it } from 'vitest'
-import { band } from './band'
+import { band, bufferLine } from './band'
+import type { AccessStatus } from './phoneview'
 import { rideState, type Ride } from './ride'
 import { LINE_PX } from './text'
 
@@ -146,5 +147,25 @@ describe('get off now', () => {
     const r = live()
     r.fetchedAt[0] = from - 80_000
     expect(display(r, from + 30_000).lines[0]).toBe('~ Get off now')
+  })
+})
+
+describe('buffer on the glasses (D2)', () => {
+  const status = (buffer: number, state: AccessStatus['state'], approx = false): AccessStatus =>
+    ({ walk: 5, departs: 5 + buffer, buffer, leaves: 'Bus leaves', approx, late: 0, state, say: '' })
+
+  it('shows the clock and the buffer', () => {
+    expect(bufferLine(status(3, 'ok'), start)).toBe('07:49 · Buffer 3 min')
+    expect(bufferLine(status(0, 'tight'), start)).toBe('07:49 · Buffer 0 min, hurry')
+  })
+
+  it('says how far behind the plan the rider is', () => {
+    expect(bufferLine(status(-2, 'late'), start)).toBe('07:49 · 2 min too late')
+  })
+
+  it('marks a buffer from the timetable alone and fits the band', () => {
+    const l = bufferLine(status(12, 'ok', true), start)
+    expect(l).toBe('07:49 · Buffer ~12 min')
+    expect(getTextWidth(l)).toBeLessThanOrEqual(LINE_PX)
   })
 })

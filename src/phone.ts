@@ -9,7 +9,7 @@ import {
 } from './app'
 import { alertMatters, exitAt, hintText, legAlerts, progressOf, receiptOf, rideState, trackChange, type Phase, type Receipt } from './ride'
 import {
-  accessStatus, canSaveDest, connectionSteps, departureList, exitList, favoriteList, GESTURES, headStatus, homeSections, homeTagline, homeVisit, journeyOptions, lastRide, LIABILITY_TEXT, liveMinute, liveText, MY_LOCATION,
+  accessStatus, canSaveDest, onWay, connectionSteps, departureList, exitList, favoriteList, GESTURES, headStatus, homeSections, homeTagline, homeVisit, journeyOptions, lastRide, LIABILITY_TEXT, liveMinute, liveText, MY_LOCATION,
   PRIVACY_TEXT, rideNoticeText, routeField, shownJourney, SOURCES_TEXT, startBar, stopsFold, titleName, titleSize, toneTestNote, tripBar, tripItems, type DepartureList, type HomeSection, type RouteField, type TripItem,
 } from './phoneview'
 import { accessPanel, esc, livePanel, progressBar } from './spurt/ride'
@@ -661,8 +661,7 @@ function rideScreen() {
     ui.open.clear()
   }
   const bar = tripBar(r, v, progress, t, isReplanning())
-  const onWay = (p.k === 'access' && (!!r.walkMin || !!r.walks?.[0]?.length)) || p.k === 'transfer'
-  const status = onWay && !v.cancelled ? accessStatus(r, p, t, walkMinutesLeft(r, p, t), isReplanning()) : null
+  const status = onWay(r, p) && !v.cancelled ? accessStatus(r, p, t, walkMinutesLeft(r, p, t), isReplanning()) : null
   const panel = rc ? '' : status ? accessPanel(status) : livePanel(liveText(r, p, progress, t, isReplanning(), v.soon))
   const glasses = state.glasses.link === 'connected' ? svgIc('glasses', 18) : ''
   const arrive = rc
