@@ -17,10 +17,10 @@ let last: Fix | null = null
 let pending: Promise<LatLon | null> | null = null
 let denied = false
 let failedAt = 0
-let fake: (() => LatLon) | null = null
+let fake: (() => LatLon | null) | null = null
 
-/** Demo mode: a simulated position (the demo start in Hannover, or along the ride). */
-export function setFakeLocation(p: () => LatLon) {
+/** Demo mode: a simulated position (the demo start in Hannover, or along the ride); null = no fix right now. */
+export function setFakeLocation(p: () => LatLon | null) {
   fake = p
 }
 

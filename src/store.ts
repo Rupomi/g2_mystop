@@ -75,6 +75,7 @@ export async function loadReceipt(): Promise<Receipt | null> {
   return isReceipt(r) ? r : null
 }
 export const saveReceipt = (r: Receipt) => write('receipt', r)
+export const clearReceipt = () => write('receipt', null)
 
 /** F-28: whether the phone beeps with the alerts. */
 export const loadAlertSettings = async (): Promise<AlertSettings> => asSettings(await read<unknown>('alert'))

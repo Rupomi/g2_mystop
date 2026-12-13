@@ -55,6 +55,16 @@ let wanted: GlassView | null = null
 let busy = false
 let refused = 0
 
+/**
+ * Under the dev server, `?link` holds each send back by the time the glasses took for one of
+ * its kind on 2026-12-13 (workspace docs/even-hub/platform.md, Motion). The simulator takes
+ * any send in about 15 ms, so without this it shows the alarm pulse far smoother than the
+ * glasses will. A packed build contains none of it.
+ */
+const GLASSES_MS = { upgrade: 265, rebuild: 165 } as const
+const slowLink = import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).has('link')
+const pace = (send: keyof typeof GLASSES_MS) => new Promise<void>(done => setTimeout(done, GLASSES_MS[send]))
+
 const textOf = (v: GlassView) => v.lines.join('\n')
 const shapeOf = (v: GlassView) => `${v.lines.length}|${v.frame}`
 
@@ -99,7 +109,7 @@ function page(v: GlassView) {
  */
 export async function initGlasses(
   first: GlassView,
-  handlers: { gesture: (g: Gesture) => void; menu: (id: number) => void },
+  handlers: { gesture: (g: Gesture) => void; menu: (id: number) => void; status?: (connectType: string | undefined) => void },
 ): Promise<EvenAppBridge | null> {
   onGesture = handlers.gesture
   onMenu = handlers.menu
@@ -107,6 +117,12 @@ export async function initGlasses(
   if (!b) return null
   bridge = b
   b.onEvenHubEvent(onEvent)
+  // B3: the connection to the glasses, now and whenever it changes. Wear state and battery are not read.
+  const status = handlers.status
+  if (status) {
+    b.onDeviceStatusChanged(s => status(s?.connectType))
+    void b.getDeviceInfo().then(info => status(info?.status?.connectType), () => {})
+  }
   wanted = first
   const p = page(first)
   try {
@@ -143,6 +159,7 @@ async function flush() {
       if (shape === shownShape && text === shownText && v.bright === shownBright) break
       // A view the glasses refused does not count as shown: the next tick (≤ 1 s) sends it
       // again as a full rebuild, instead of leaving an old alert on the display.
+      if (slowLink) await pace(shape !== shownShape ? 'rebuild' : 'upgrade')
       const ok = shape !== shownShape
         ? await bridge.rebuildPageContainer(new RebuildPageContainer(page(v)))
         : await bridge.textContainerUpgrade(

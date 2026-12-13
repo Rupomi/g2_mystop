@@ -16,6 +16,50 @@ export type AlertKind = 'warn' | 'alarm'
 
 export type ToneResult = 'off' | 'played' | 'blocked' | 'unsupported'
 
+export function toneNotice(settings: AlertSettings, last?: ToneResult) {
+  if (!settings.tone) return 'silent'
+  return last === 'blocked' || last === 'unsupported' ? last : 'ok'
+}
+
+// ───────── whether the glasses can show the alarm (B3) ─────────
+
+export type GlassesLink = 'connected' | 'disconnected' | 'unknown'
+
+/**
+ * The host's connection state in the app's words. Only the connection counts: with wear
+ * detection off the glasses report "not worn" all the time. "connecting" after a known state
+ * means the link is down; "none" says nothing.
+ */
+export function linkOf(connectType: string | undefined, prev: GlassesLink): GlassesLink {
+  switch (connectType) {
+    case 'connected': return 'connected'
+    case 'disconnected':
+    case 'connectionFailed': return 'disconnected'
+    case 'connecting': return prev === 'unknown' ? 'unknown' : 'disconnected'
+    default: return prev
+  }
+}
+
+/** A link that comes back within this time shows nothing (real ms). An estimate, not measured on the glasses. */
+export const LINK_GRACE = 10_000
+
+export interface LinkState {
+  link: GlassesLink
+  /** Since when (real epoch ms). */
+  since: number
+}
+
+export const linkLost = (s: LinkState, realNow: number) => s.link === 'disconnected' && realNow - s.since >= LINK_GRACE
+
+export type RideNotice = ReturnType<typeof toneNotice> | 'lost' | 'lost-silent' | 'lost-blocked' | 'lost-unsupported'
+
+/** The one notice of the ride screen: what the phone tone does, and whether the glasses are gone ("lost" = gone, the phone beeps). */
+export function rideNotice(settings: AlertSettings, last: ToneResult | undefined, lost: boolean): RideNotice {
+  const tone = toneNotice(settings, last)
+  if (!lost) return tone
+  return tone === 'ok' ? 'lost' : `lost-${tone}`
+}
+
 /** F-28: while "get off now" is up and not confirmed, the phone repeats it this often (real ms). */
 export const ALARM_REPEAT = 8000
 
@@ -46,11 +90,7 @@ function audio(): AudioContext | null {
  * touched it, and this is that touch. A ride started from the glasses has none, so the tone
  * may stay silent there unless the page was touched earlier in the session.
  */
-export function prime() {
-  void audio()?.resume().catch(() => {})
-}
-
-async function playTone(kind: AlertKind): Promise<ToneResult> {
+async function readyAudio(): Promise<AudioContext | 'unsupported' | 'blocked'> {
   const a = audio()
   if (!a) return 'unsupported'
   const running = () => a.state === 'running'
@@ -59,6 +99,19 @@ async function playTone(kind: AlertKind): Promise<ToneResult> {
     await Promise.race([a.resume().catch(() => {}), new Promise(r => setTimeout(r, 500))])
     if (!running()) return 'blocked'
   }
+  return a
+}
+
+export async function prime() {
+  const a = await readyAudio()
+  return typeof a === 'string' ? a : undefined
+}
+
+export const toneSupported = () => !!audioCtor()
+
+async function playTone(kind: AlertKind): Promise<ToneResult> {
+  const a = await readyAudio()
+  if (typeof a === 'string') return a
   const t0 = a.currentTime + 0.02
   for (const [hz, at, len] of TONE[kind]) {
     const osc = a.createOscillator()

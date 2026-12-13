@@ -13,8 +13,10 @@
     "build": "vite build",
     "test": "vitest run",
     "check": "npm run typecheck && npm run test && npm run build",
-    "simulate": "evenhub-simulator http://localhost:5186 --automation-port 9899",
-    "simulate:demo": "evenhub-simulator \"http://localhost:5186/?demo=1\" --automation-port 9899",
+    "simulate": "evenhub-simulator \"http://localhost:5186/?link\" --automation-port 9899",
+    "simulate:demo": "evenhub-simulator \"http://localhost:5186/?demo=1&link\" --automation-port 9899",
+    "simulate:fast": "evenhub-simulator \"http://localhost:5186/?demo=1\" --automation-port 9899",
+    "shots": "node scripts/shots.mjs",
     "qr": "evenhub qr --url",
     "pack": "npm run check && evenhub pack app.json dist -o mystop.ehpk --sdk-ver 0.0.16"
   },

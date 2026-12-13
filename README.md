@@ -28,8 +28,9 @@ Built for the Even Hub Challenge (Transit track). Free, no ads, no accounts, GPL
   leading *~*; the phone says which it is. A cancelled trip (or a skipped boarding or exit stop) shows
   *Cancelled – check yourself*. A ride survives an app restart and ends by itself after arrival.
 - **Position check:** over the last two stops the app compares where you are with your exit stop,
-  on the device. Close to it (300 m, more for fast trains) *Get off now* comes whatever the timetable
-  says. On a line without live times it also waits while you are not close yet, so a late bus does not
+  on the device. Even when close (300 m, more for fast trains), *Get off now* waits for departure
+  from the previous stop, up to 20 s before arrival. On a line without live times it also waits while
+  you are not close yet, so a late bus does not
   set the alarm off minutes early. Without a position for 25 s the timetable alone counts again.
 - **Phone alert (experimental, off by default):** two switches on the phone, *Vibrate* and *Tone*. With
   them the phone buzzes or beeps with *Get off next* and *Get off now*, the latter again every 8 s
@@ -64,11 +65,31 @@ Hannover, starting at the square Am Küchengarten in Linden (Bus 170, Bus 700, L
 favorites are preset. `&at=07:40` starts the demo clock at that time of day (store screenshots). Nothing is sent to Transitous in demo mode. With `?demo=1&miss=1` the buses run
 7 min late, so the favorite *Messe* misses its change at Steintor and shows the new connection.
 With `?demo=1&cancel=1` Bus 170 is reported as cancelled with the first live update.
+With `?demo=1&short=1` take a bus from Am Küchengarten to Steintor. It waits at Goetheplatz
+until 40 s before arrival. *Get off next* stays on until departure, then *Get off now* appears.
 With `?demo=1&drift=1` Bus 170, which has no live times, really runs 3 min behind its timetable: only
 the simulated position shows it, and the position check keeps *Get off now* back until the bus is close.
 In the demo the rider's position moves along the ride.
 
+Flags that stand in for taps on the phone page, which the simulator cannot make:
+`&fresh=1` is a first visit (no favorite, no last ride). `&tone=1` or `&tone=0` sets the phone tone.
+`&glasses=off` reports the glasses as disconnected. `&timetable=1` rides a line without live times
+and without a position, so the alarm says "Soon".
+`&scr=deps` opens the departures nearby, `&scr=exit` the stops of the first departure with live
+times, and `&scr=ride` starts a ride on it to the second stop. `&scr=settings` opens the settings
+and `&scr=fav` the first favorite.
+
 **Simulator:** with the dev server running, `npm run simulate` (or `npm run simulate:demo`). Its automation API is on port 9899.
+Both open the app with `&link`: under the dev server, each send to the glasses is then held back by
+the time the glasses need for it (265 ms for a text update, 165 ms for a new page), because the
+simulator takes any send in about 15 ms. `npm run simulate:fast` runs the demo without the delay,
+for checking layout only. A packed build contains none of this.
+
+**Screenshots of every state:** with the dev server running, `npm run shots` walks the demo through
+the start page, a first visit, departures, the exit choice and a whole ride, and saves a phone and a
+glasses image of each to `shots/` (ignored by git). `SHOTS_OUT=shots/before npm run shots` writes
+elsewhere, `npm run shots -- ride exit` takes only those states. It starts its own simulator on port
+9897 at simulator speed and takes about four minutes.
 
 **On the glasses:** `npx evenhub qr --url http://<your-pc-ip>:5186` and scan the code in the Even app.
 QR sideloading does not show background behaviour with a locked phone; test that with a beta build.
@@ -94,7 +115,7 @@ screen; at most once in 2 minutes unless you moved 100 m), when you start a ride
 destination or stop, or look up departures nearby — never continuously. Over the last two stops of a
 ride the app asks for the location every 10 s and compares it with your exit stop on the device; these
 positions are not sent, and only the distance to the stop is kept, with the active ride. Favorites, the active ride and
-the receipt of the last ride (destination, times, hints shown, number of inputs) are stored on the
+the receipt of the last ride (destination, lines, times, hints shown, number of inputs) are stored on the
 device only.
 
 Hints without guarantee; announcements on site take priority.

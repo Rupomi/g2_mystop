@@ -18,3 +18,6 @@ export const now = () => (speed === 1 ? Date.now() : start + (Date.now() - t0) *
 export const realDelay = (t: number) => Math.max(0, (t - now()) / speed)
 
 export const isAccelerated = () => speed !== 1
+
+/** Clock seconds per real second. */
+export const clockRate = () => speed
