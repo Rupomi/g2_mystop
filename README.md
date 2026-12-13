@@ -47,8 +47,9 @@ Built for the Even Hub Challenge (Transit track). Free, no ads, no accounts, GPL
 npm install
 npm run dev          # http://localhost:5186 — phone page plus a glasses preview on wide screens
 npm test             # ride logic and text fitting (vitest)
-npm run build        # type check + production build into dist/
-npm run pack         # build + mystop.ehpk for the Even Hub
+npm run check        # type check + tests + build; a change is done when this is green
+npm run build        # production build into dist/
+npm run pack         # check + mystop.ehpk for the Even Hub
 ```
 
 **Logo:** the route draws the M of "My stop"; its right leg runs to the baseline and ends at
@@ -65,7 +66,7 @@ With `?demo=1&drift=1` Bus 170, which has no live times, really runs 3 min behin
 the simulated position shows it, and the position check keeps *Get off now* back until the bus is close.
 In the demo the rider's position moves along the ride.
 
-**Simulator:** with the dev server running, `npm run simulate` (or `npm run simulate:demo`).
+**Simulator:** with the dev server running, `npm run simulate` (or `npm run simulate:demo`). Its automation API is on port 9899.
 
 **On the glasses:** `npx evenhub qr --url http://<your-pc-ip>:5186` and scan the code in the Even app.
 QR sideloading does not show background behaviour with a locked phone; test that with a beta build.

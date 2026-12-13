@@ -6,12 +6,14 @@
   "license": "GPL-3.0-only",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build",
     "test": "vitest run",
-    "simulate": "evenhub-simulator http://localhost:5186",
-    "simulate:demo": "evenhub-simulator \"http://localhost:5186/?demo=1\"",
+    "check": "npm run typecheck && npm run test && npm run build",
+    "simulate": "evenhub-simulator http://localhost:5186 --automation-port 9899",
+    "simulate:demo": "evenhub-simulator \"http://localhost:5186/?demo=1\" --automation-port 9899",
     "qr": "evenhub qr --url",
-    "pack": "npm run build && evenhub pack app.json dist -o mystop.ehpk --sdk-ver 0.0.16"
+    "pack": "npm run check && evenhub pack app.json dist -o mystop.ehpk --sdk-ver 0.0.16"
   },
   "dependencies": {
     "@evenrealities/even_hub_sdk": "0.0.16",
